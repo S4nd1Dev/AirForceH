@@ -1,6 +1,9 @@
+import { CONFIG } from "./config.js";
+
 /**
  * Modul game: state pesawat, peluru, musuh, bom, skor.
- * Tahap ini: pesawat mengikuti hidung. Peluru, musuh, dan bom menyusul.
+ * Tahap ini: pesawat mengikuti hidung dan menembak saat suara keras terdeteksi.
+ * Musuh dan bom menyusul.
  */
 
 /**
@@ -12,12 +15,20 @@ export function createGame() {
 }
 
 /**
+ * Menembakkan satu peluru dari moncong pesawat.
+ * @param {object} game
+ */
+export function fireBullet(game) {
+  game.bullets.push({ x: game.player.x, y: game.player.y - 0.04 });
+}
+
+/**
  * Memperbarui state game satu frame.
  * Posisi pesawat langsung mengikuti hidung (smoothing sudah dilakukan di landmark.js,
  * jadi tidak di-smooth lagi di sini agar latensi kecil).
  * @param {object} game
  * @param {number} dt detik sejak frame sebelumnya
- * @param {{nose: {x:number,y:number} | null}} input
+ * @param {{nose: {x:number,y:number} | null, shoot?: boolean}} input
  */
 export function updateGame(game, dt, input) {
   const nose = input?.nose ?? null;
@@ -25,6 +36,29 @@ export function updateGame(game, dt, input) {
   if (nose) {
     game.player.x = nose.x;
     game.player.y = nose.y;
+  }
+
+  if (input?.shoot) fireBullet(game);
+
+  // Gerakkan peluru ke atas dan buang yang sudah keluar layar.
+  const dy = CONFIG.bullet.speed * dt;
+  for (const b of game.bullets) b.y -= dy;
+  game.bullets = game.bullets.filter((b) => b.y > -0.05);
+}
+
+/**
+ * Menggambar semua peluru.
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {Array<{x:number,y:number}>} bullets
+ */
+function drawBullets(ctx, bullets) {
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  ctx.fillStyle = CONFIG.bullet.color;
+  for (const b of bullets) {
+    ctx.beginPath();
+    ctx.arc(b.x * w, b.y * h, CONFIG.bullet.radius, 0, Math.PI * 2);
+    ctx.fill();
   }
 }
 
@@ -56,6 +90,7 @@ function drawShip(ctx, player) {
 export function drawGame(ctx, game) {
   ctx.fillStyle = "#05070f";
   ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+  drawBullets(ctx, game.bullets);
   drawShip(ctx, game.player);
 
   if (!game.faceDetected) {

@@ -2,6 +2,7 @@ import { CONFIG } from "./config.js";
 import { FpsMeter } from "./fps.js";
 import { openMedia } from "./capture.js";
 import { initLandmarker, getNosePosition } from "./landmark.js";
+import { startAudioTriggers } from "./audio_fx.js";
 import { createGame, updateGame, drawGame } from "./game.js";
 
 const canvas = document.getElementById("game");
@@ -17,6 +18,10 @@ const fpsMeter = new FpsMeter();
 const game = createGame();
 let lastTime = performance.now();
 let running = false;
+/** @type {ReturnType<typeof startAudioTriggers> | null} */
+let audio = null;
+let lastAudio = null;
+let flashUntil = 0;
 
 /**
  * Menggambar pratinjau kamera (dicerminkan) di pojok kanan atas sebagai umpan balik posisi wajah.
@@ -33,7 +38,33 @@ function drawPreview() {
 }
 
 /**
- * Loop utama: deteksi hidung, update state, gambar, tampilkan FPS.
+ * Menggambar meter volume mikrofon di kiri bawah: bar level, garis noise floor,
+ * dan garis ambang tembak. Bar berkedip kuning saat tembakan terpicu.
+ * @param {{level:number, floor:number, threshold:number}} a
+ * @param {number} now
+ */
+function drawMicMeter(a, now) {
+  const x = 12;
+  const y = canvas.height - 52;
+  const w = 200;
+  const h = 10;
+  const toX = (db) => x + (Math.min(0, Math.max(-80, db)) + 80) / 80 * w;
+
+  ctx.fillStyle = "rgba(255,255,255,0.15)";
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = now < flashUntil ? "#ffe066" : "#4fd1ff";
+  ctx.fillRect(x, y, toX(a.level) - x, h);
+  ctx.fillStyle = "#888";
+  ctx.fillRect(toX(a.floor), y - 3, 2, h + 6);
+  ctx.fillStyle = "#ff5c5c";
+  ctx.fillRect(toX(a.threshold), y - 3, 2, h + 6);
+  ctx.fillStyle = "#e8ecff";
+  ctx.font = "12px monospace";
+  ctx.fillText(`Mic ${a.level.toFixed(0)} dB | ambang ${a.threshold.toFixed(0)} dB`, x, y - 6);
+}
+
+/**
+ * Loop utama: deteksi hidung, deteksi volume, update state, gambar, tampilkan FPS.
  * @param {number} now
  */
 function loop(now) {
@@ -47,22 +78,31 @@ function loop(now) {
     latencyEl.textContent = `Deteksi: ${(performance.now() - t0).toFixed(1)} ms`;
   }
 
-  updateGame(game, dt, { nose });
+  let shoot = false;
+  if (audio) {
+    lastAudio = audio.update(now);
+    shoot = lastAudio.fired;
+    if (shoot) flashUntil = now + 120;
+  }
+
+  updateGame(game, dt, { nose, shoot });
   drawGame(ctx, game);
   if (running) drawPreview();
+  if (lastAudio) drawMicMeter(lastAudio, now);
   fpsEl.textContent = `FPS: ${fpsMeter.tick().toFixed(0)}`;
   requestAnimationFrame(loop);
 }
 
 /**
- * Alur mulai: izin kamera/mikrofon, muat model, lalu sembunyikan overlay.
+ * Alur mulai: izin kamera/mikrofon, mulai analisis audio, muat model, lalu sembunyikan overlay.
  * Dipanggil dari klik tombol karena izin media wajib berasal dari gestur pengguna.
  */
 async function start() {
   startBtn.disabled = true;
   statusEl.textContent = "Meminta izin kamera dan mikrofon...";
   try {
-    await openMedia(video);
+    const stream = await openMedia(video);
+    audio = startAudioTriggers(stream);
     statusEl.textContent = "Memuat model deteksi wajah...";
     await initLandmarker();
     running = true;
