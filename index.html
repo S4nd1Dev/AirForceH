@@ -9,14 +9,16 @@
   <body>
     <main id="app">
       <canvas id="game" width="960" height="540"></canvas>
+      <video id="cam" class="offscreen" playsinline muted></video>
       <div id="hud">
         <span id="fps">FPS: --</span>
-        <span id="latency">Latensi: -- ms</span>
+        <span id="latency">Deteksi: -- ms</span>
       </div>
       <div id="overlay">
         <h1>NoseDive Ace</h1>
         <p>Gerakkan hidung untuk terbang. Ucapkan <b>"pew"</b> untuk menembak dan <b>"duar"</b> untuk bom.</p>
         <button id="start-btn">Mulai</button>
+        <p id="status"></p>
       </div>
     </main>
     <script type="module" src="/src/main.js"></script>
