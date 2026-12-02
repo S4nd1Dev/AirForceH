@@ -1,0 +1,15 @@
+{
+  "name": "nosedive-ace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "NoseDive Ace: game pesawat yang dikendalikan hidung (landmark wajah) dan suara (pew/duar) di browser.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "devDependencies": {
+    "vite": "^5.4.0"
+  }
+}
