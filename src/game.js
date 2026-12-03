@@ -2,8 +2,8 @@ import { CONFIG } from "./config.js";
 
 /**
  * Modul game: state pesawat, peluru, musuh, bom, skor.
- * Tahap ini: pesawat mengikuti hidung dan menembak saat suara keras terdeteksi.
- * Musuh dan bom menyusul.
+ * Pesawat mengikuti hidung, menembak saat suara keras terdeteksi, dan membom saat nada tinggi terdeteksi.
+ * Musuh menyusul.
  */
 
 /**
@@ -11,7 +11,7 @@ import { CONFIG } from "./config.js";
  * @returns {{player:{x:number,y:number}, faceDetected:boolean, bullets:Array, enemies:Array, score:number}}
  */
 export function createGame() {
-  return { player: { x: 0.5, y: 0.8 }, faceDetected: false, bullets: [], enemies: [], score: 0 };
+  return { player: { x: 0.5, y: 0.8 }, faceDetected: false, bullets: [], bombs: [], enemies: [], score: 0 };
 }
 
 /**
@@ -23,12 +23,20 @@ export function fireBullet(game) {
 }
 
 /**
+ * Meledakkan bom: gelombang kejut melebar dari posisi pesawat dan menghancurkan musuh di dalam radiusnya.
+ * @param {object} game
+ */
+export function fireBomb(game) {
+  game.bombs.push({ x: game.player.x, y: game.player.y, age: 0 });
+}
+
+/**
  * Memperbarui state game satu frame.
  * Posisi pesawat langsung mengikuti hidung (smoothing sudah dilakukan di landmark.js,
  * jadi tidak di-smooth lagi di sini agar latensi kecil).
  * @param {object} game
  * @param {number} dt detik sejak frame sebelumnya
- * @param {{nose: {x:number,y:number} | null, shoot?: boolean}} input
+ * @param {{nose: {x:number,y:number} | null, shoot?: boolean, bomb?: boolean}} input
  */
 export function updateGame(game, dt, input) {
   const nose = input?.nose ?? null;
@@ -39,6 +47,20 @@ export function updateGame(game, dt, input) {
   }
 
   if (input?.shoot) fireBullet(game);
+  if (input?.bomb) fireBomb(game);
+
+  // Perbesar gelombang bom; musuh (jika ada) yang tersapu dihancurkan.
+  const aspect = CONFIG.canvas.width / CONFIG.canvas.height;
+  for (const bm of game.bombs) {
+    bm.age += dt;
+    const r = CONFIG.bomb.maxRadius * Math.min(1, bm.age / CONFIG.bomb.duration);
+    game.enemies = game.enemies.filter((e) => {
+      const dist = Math.hypot((e.x - bm.x) * aspect, e.y - bm.y);
+      if (dist <= r) game.score += 1;
+      return dist > r;
+    });
+  }
+  game.bombs = game.bombs.filter((bm) => bm.age < CONFIG.bomb.duration);
 
   // Gerakkan peluru ke atas dan buang yang sudah keluar layar.
   const dy = CONFIG.bullet.speed * dt;
@@ -60,6 +82,29 @@ function drawBullets(ctx, bullets) {
     ctx.arc(b.x * w, b.y * h, CONFIG.bullet.radius, 0, Math.PI * 2);
     ctx.fill();
   }
+}
+
+/**
+ * Menggambar gelombang kejut bom (cincin melebar yang memudar).
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {Array<{x:number,y:number,age:number}>} bombs
+ */
+function drawBombs(ctx, bombs) {
+  const w = ctx.canvas.width;
+  const h = ctx.canvas.height;
+  for (const bm of bombs) {
+    const t = Math.min(1, bm.age / CONFIG.bomb.duration);
+    ctx.globalAlpha = 1 - t;
+    ctx.strokeStyle = CONFIG.bomb.color;
+    ctx.lineWidth = 6 * (1 - t) + 2;
+    ctx.beginPath();
+    ctx.arc(bm.x * w, bm.y * h, CONFIG.bomb.maxRadius * w * t, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 0.25 * (1 - t);
+    ctx.fillStyle = CONFIG.bomb.color;
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
 }
 
 /**
@@ -91,6 +136,7 @@ export function drawGame(ctx, game) {
   ctx.fillStyle = "#05070f";
   ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
   drawBullets(ctx, game.bullets);
+  drawBombs(ctx, game.bombs);
   drawShip(ctx, game.player);
 
   if (!game.faceDetected) {
