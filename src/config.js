@@ -28,5 +28,20 @@ export const CONFIG = {
     releaseDb: 6, // hysteresis: level harus turun sejauh ini di bawah ambang sebelum bisa menembak lagi
     cooldownMs: 150, // jeda minimum antar tembakan
   },
+  // Deteksi bom dari nada tinggi yang ditahan (lihat audio_fx.js). Autokorelasi pada waveform.
+  pitch: {
+    fftSize: 2048, // jendela analisis nada (~43 ms pada 48 kHz)
+    window: 1024, // jumlah sampel yang dipakai untuk autokorelasi
+    minHz: 80, // batas bawah pencarian nada
+    maxHz: 1200, // batas atas pencarian nada
+    highHz: 450, // nada di atas ini dianggap "tinggi" -> bom (tuning lewat HUD)
+    rearmRatio: 0.85, // nada harus turun di bawah highHz * rasio ini sebelum bisa memicu lagi
+    minClarity: 0.8, // kejernihan autokorelasi (0..1); di bawah ini dianggap bukan nada
+    voicedMarginDb: 8, // level harus segini di atas noise floor agar dianggap bersuara
+    minDb: -45, // batas minimum absolut level suara untuk analisis nada
+    confirmFrames: 3, // nada tinggi harus bertahan sekian frame berturut-turut
+    cooldownMs: 1500, // jeda minimum antar bom
+  },
+  bomb: { duration: 0.7, maxRadius: 0.55, color: "#ff9d2e" }, // duration detik; maxRadius relatif lebar layar
   bullet: { speed: 1.4, radius: 4, color: "#ffe066" }, // speed dalam layar/detik (ternormalisasi)
 };
