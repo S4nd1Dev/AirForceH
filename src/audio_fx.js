@@ -12,8 +12,58 @@ import { CONFIG } from "./config.js";
  *    release (hysteresis) sebelum bisa memicu lagi, ditambah cooldown agar satu "pew"
  *    tidak menghasilkan banyak tembakan.
  *
- * Deteksi "duar" (bom) dengan analisis nada menyusul di tahap berikutnya.
+ * Bom ("duar") dipicu oleh NADA TINGGI yang ditahan, bukan kata "duar":
+ * 1. Analyser kedua (fftSize lebih besar) menghitung frekuensi dasar lewat autokorelasi ternormalisasi.
+ * 2. Nada hanya dihitung saat suara cukup keras (voiced) dan autokorelasinya jernih.
+ * 3. Bom terpicu bila nada >= highHz bertahan confirmFrames frame berturut-turut, lalu
+ *    nada harus turun dulu (hysteresis) dan ada cooldown sebelum bisa memicu lagi.
  */
+
+/**
+ * Memperkirakan frekuensi dasar (Hz) dengan autokorelasi ternormalisasi (NSDF).
+ * Memilih puncak pertama yang mendekati puncak tertinggi untuk menghindari kesalahan oktaf.
+ * @param {Float32Array} buf waveform time-domain
+ * @param {number} sampleRate
+ * @param {{window:number, minHz:number, maxHz:number}} cfg
+ * @returns {{hz:number, clarity:number}} hz = 0 jika tidak ada nada
+ */
+export function detectPitch(buf, sampleRate, cfg) {
+  const minLag = Math.max(2, Math.floor(sampleRate / cfg.maxHz));
+  const maxLag = Math.min(buf.length - cfg.window - 1, Math.ceil(sampleRate / cfg.minHz));
+  const n = cfg.window;
+  if (maxLag <= minLag) return { hz: 0, clarity: 0 };
+
+  const nsdf = new Float32Array(maxLag + 2);
+  let best = 0;
+  for (let lag = minLag; lag <= maxLag + 1 && lag + n <= buf.length; lag++) {
+    let acf = 0;
+    let m = 0;
+    for (let i = 0; i < n; i++) {
+      const a = buf[i];
+      const b = buf[i + lag];
+      acf += a * b;
+      m += a * a + b * b;
+    }
+    const v = m > 0 ? (2 * acf) / m : 0;
+    nsdf[lag] = v;
+    if (v > best) best = v;
+  }
+  if (best <= 0) return { hz: 0, clarity: 0 };
+
+  // Puncak lokal pertama yang >= 0.9 * puncak tertinggi.
+  for (let lag = minLag + 1; lag <= maxLag; lag++) {
+    const v = nsdf[lag];
+    if (v >= 0.9 * best && v >= nsdf[lag - 1] && v >= nsdf[lag + 1]) {
+      // Interpolasi parabola untuk presisi sub-sampel.
+      const a = nsdf[lag - 1];
+      const c = nsdf[lag + 1];
+      const denom = a - 2 * v + c;
+      const shift = denom !== 0 ? (0.5 * (a - c)) / denom : 0;
+      return { hz: sampleRate / (lag + shift), clarity: v };
+    }
+  }
+  return { hz: 0, clarity: 0 };
+}
 
 /**
  * Mengubah amplitudo RMS (0..1) ke desibel full scale.
@@ -28,8 +78,8 @@ function toDb(rms) {
  * Memulai analisis audio dari stream mikrofon.
  * Harus dipanggil setelah gestur pengguna (AudioContext butuh interaksi untuk aktif).
  * @param {MediaStream} stream stream yang berisi track audio
- * @param {{onPew?: Function}} handlers callback saat tembakan terdeteksi
- * @returns {{update: (now:number) => {level:number, floor:number, threshold:number, fired:boolean}, stop: () => void}}
+ * @param {{onPew?: Function, onBomb?: Function}} handlers callback saat tembakan / bom terdeteksi
+ * @returns {{update: (now:number) => {level:number, floor:number, threshold:number, fired:boolean, pitchHz:number, bombFired:boolean}, stop: () => void}}
  */
 export function startAudioTriggers(stream, handlers = {}) {
   if (stream.getAudioTracks().length === 0) {
@@ -44,6 +94,17 @@ export function startAudioTriggers(stream, handlers = {}) {
   analyser.smoothingTimeConstant = 0;
   source.connect(analyser); // tidak disambung ke destination agar tidak terjadi feedback
   if (audioCtx.state === "suspended") audioCtx.resume();
+
+  const pcfg = CONFIG.pitch;
+  const pitchAnalyser = audioCtx.createAnalyser();
+  pitchAnalyser.fftSize = pcfg.fftSize;
+  pitchAnalyser.smoothingTimeConstant = 0;
+  source.connect(pitchAnalyser);
+  const pitchBuffer = new Float32Array(pitchAnalyser.fftSize);
+  let highCount = 0;
+  let bombArmed = true;
+  let lastBomb = -Infinity;
+  let pitchHz = 0;
 
   const buffer = new Float32Array(analyser.fftSize);
   let floor = cfg.initialFloorDb;
@@ -77,7 +138,31 @@ export function startAudioTriggers(stream, handlers = {}) {
       handlers.onPew?.(level);
     }
 
-    return { level, floor, threshold, fired };
+    // --- Deteksi nada tinggi -> bom ---
+    const voiced = level >= Math.max(floor + pcfg.voicedMarginDb, pcfg.minDb);
+    pitchHz = 0;
+    if (voiced) {
+      pitchAnalyser.getFloatTimeDomainData(pitchBuffer);
+      const p = detectPitch(pitchBuffer, audioCtx.sampleRate, pcfg);
+      if (p.clarity >= pcfg.minClarity) pitchHz = p.hz;
+    }
+
+    let bombFired = false;
+    if (pitchHz >= pcfg.highHz) {
+      highCount++;
+    } else {
+      highCount = 0;
+      if (pitchHz < pcfg.highHz * pcfg.rearmRatio) bombArmed = true;
+    }
+    if (bombArmed && highCount >= pcfg.confirmFrames && now - lastBomb >= pcfg.cooldownMs) {
+      bombArmed = false;
+      lastBomb = now;
+      highCount = 0;
+      bombFired = true;
+      handlers.onBomb?.(pitchHz);
+    }
+
+    return { level, floor, threshold, fired, pitchHz, bombFired };
   }
 
   function stop() {
