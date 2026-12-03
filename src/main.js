@@ -61,10 +61,13 @@ function drawMicMeter(a, now) {
   ctx.fillStyle = "#e8ecff";
   ctx.font = "12px monospace";
   ctx.fillText(`Mic ${a.level.toFixed(0)} dB | ambang ${a.threshold.toFixed(0)} dB`, x, y - 6);
+  const pitchTxt = a.pitchHz > 0 ? `${a.pitchHz.toFixed(0)} Hz` : "--";
+  ctx.fillStyle = a.pitchHz >= CONFIG.pitch.highHz ? CONFIG.bomb.color : "#e8ecff";
+  ctx.fillText(`Nada ${pitchTxt} | bom di >= ${CONFIG.pitch.highHz} Hz`, x, y + h + 16);
 }
 
 /**
- * Loop utama: deteksi hidung, deteksi volume, update state, gambar, tampilkan FPS.
+ * Loop utama: deteksi hidung, deteksi volume dan nada, update state, gambar, tampilkan FPS.
  * @param {number} now
  */
 function loop(now) {
@@ -79,13 +82,15 @@ function loop(now) {
   }
 
   let shoot = false;
+  let bomb = false;
   if (audio) {
     lastAudio = audio.update(now);
     shoot = lastAudio.fired;
+    bomb = lastAudio.bombFired;
     if (shoot) flashUntil = now + 120;
   }
 
-  updateGame(game, dt, { nose, shoot });
+  updateGame(game, dt, { nose, shoot, bomb });
   drawGame(ctx, game);
   if (running) drawPreview();
   if (lastAudio) drawMicMeter(lastAudio, now);
