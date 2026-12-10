@@ -14,6 +14,7 @@ let smoothed = null;
  * @returns {Promise<void>}
  */
 export async function initLandmarker() {
+  if (landmarker) return; // sudah dimuat (mis. saat mulai ulang setelah Keluar)
   const fileset = await FilesetResolver.forVisionTasks(CONFIG.landmark.wasmPath);
   const options = (delegate) => ({
     baseOptions: { modelAssetPath: CONFIG.landmark.modelPath, delegate },

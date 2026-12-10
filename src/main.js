@@ -13,6 +13,7 @@ const latencyEl = document.getElementById("latency");
 const overlay = document.getElementById("overlay");
 const startBtn = document.getElementById("start-btn");
 const statusEl = document.getElementById("status");
+const exitBtn = document.getElementById("exit-btn");
 
 const fpsMeter = new FpsMeter();
 const game = createGame();
@@ -22,6 +23,8 @@ let running = false;
 let audio = null;
 let lastAudio = null;
 let flashUntil = 0;
+/** @type {MediaStream | null} */
+let stream = null;
 
 /**
  * Menggambar pratinjau kamera (dicerminkan) di pojok kanan atas sebagai umpan balik posisi wajah.
@@ -106,10 +109,12 @@ async function start() {
   startBtn.disabled = true;
   statusEl.textContent = "Meminta izin kamera dan mikrofon...";
   try {
-    const stream = await openMedia(video);
+    stream = await openMedia(video);
     audio = startAudioTriggers(stream);
+    exitBtn.classList.remove("hidden");
     statusEl.textContent = "Memuat model deteksi wajah...";
     await initLandmarker();
+    if (!stream) return; // tombol Keluar ditekan saat model masih dimuat
     running = true;
     overlay.classList.add("hidden");
   } catch (err) {
@@ -118,7 +123,27 @@ async function start() {
   }
 }
 
+/**
+ * Keluar dari kamera: hentikan track kamera + mikrofon dan analisis audio,
+ * lalu tampilkan lagi overlay agar pemain bisa klik Mulai untuk lanjut.
+ */
+function stopCamera() {
+  running = false;
+  audio?.stop();
+  audio = null;
+  lastAudio = null;
+  stream?.getTracks().forEach((track) => track.stop());
+  stream = null;
+  video.srcObject = null;
+  latencyEl.textContent = "Deteksi: -- ms";
+  statusEl.textContent = "Kamera dimatikan. Klik Mulai untuk lanjut.";
+  startBtn.disabled = false;
+  exitBtn.classList.add("hidden");
+  overlay.classList.remove("hidden");
+}
+
 startBtn.addEventListener("click", start);
+exitBtn.addEventListener("click", stopCamera);
 
 canvas.width = CONFIG.canvas.width;
 canvas.height = CONFIG.canvas.height;
