@@ -44,4 +44,25 @@ export const CONFIG = {
   },
   bomb: { duration: 0.7, maxRadius: 0.55, color: "#ff9d2e" }, // duration detik; maxRadius relatif lebar layar
   bullet: { speed: 1.4, radius: 4, color: "#ffe066" }, // speed dalam layar/detik (ternormalisasi)
+
+    // Musuh: semua jarak/kecepatan dalam satuan tinggi layar (ternormalisasi), kecepatan per detik.
+  enemy: {
+    firstSpawnDelay: 1.0, // jeda sebelum musuh pertama (detik)
+    startInterval: 1.3, // jarak antar kemunculan di awal permainan (detik)
+    minInterval: 0.45, // jarak antar kemunculan paling cepat (saat kesulitan maksimum)
+    rampSeconds: 90, // waktu sampai kesulitan mencapai maksimum
+    speedStart: 0.14, // kecepatan turun di awal
+    speedEnd: 0.3, // kecepatan turun saat kesulitan maksimum
+    heavyChance: 0.3, // peluang munculnya musuh heavy saat kesulitan maksimum
+    swayAmp: 0.04, // simpangan goyang kiri-kanan (relatif lebar layar)
+    swayFreq: 1.6, // kecepatan goyangan (rad/detik)
+    basic: { hp: 1, radius: 0.04, points: 10, speedMul: 1, sides: 3, color: "#ff5c7a" },
+    heavy: { hp: 3, radius: 0.065, points: 40, speedMul: 0.6, sides: 6, color: "#b57cff" },
+  },
+  player: {
+    lives: 3,
+    hitRadius: 0.03, // radius tabrakan pesawat (satuan tinggi layar), sengaja lebih kecil dari gambarnya
+    invulnerableSec: 1.5, // kedap setelah terkena musuh
+    restartDelaySec: 1.2, // jeda sebelum game over bisa di-restart dengan suara
+  },
 };
