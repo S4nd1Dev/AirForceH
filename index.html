@@ -7,23 +7,28 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <main id="app">
-      <canvas id="game" width="960" height="540"></canvas>
-      <video id="cam" class="offscreen" playsinline muted></video>
-      <div id="hud">
-        <span id="fps">FPS: --</span>
-        <span id="latency">Deteksi: -- ms</span>
-      </div>
-      <button id="rec-btn" class="hidden" type="button">● Rekam</button>
-      <button id="exit-btn" class="hidden" type="button">Keluar</button>
-      <button id="exit-btn" class="hidden" type="button">Keluar</button>
-      <div id="overlay">
-        <h1>NoseDive Ace</h1>
-        <p>Gerakkan hidung untuk terbang. Bersuara <b>keras</b> ("pew!") untuk menembak dan tahan <b>nada tinggi</b> ("iiiiih") untuk bom.</p>
-        <button id="start-btn">Mulai</button>
-        <p id="status"></p>
-      </div>
-    </main>
+    <div id="stage">
+      <main id="app">
+        <canvas id="game" width="960" height="540"></canvas>
+        <video id="cam" class="offscreen" playsinline muted></video>
+        <div id="hud">
+          <span id="fps">FPS: --</span>
+          <span id="latency">Deteksi: -- ms</span>
+        </div>
+        <div id="overlay">
+          <h1>NoseDive Ace</h1>
+          <p>Gerakkan hidung untuk terbang. Bersuara <b>keras</b> ("pew!") untuk menembak dan tahan <b>nada tinggi</b> ("iiiiih") untuk bom.</p>
+          <button id="start-btn">Mulai</button>
+          <p id="status"></p>
+          <p class="hint">Layar penuh otomatis saat Mulai. Tekan F untuk beralih layar penuh.</p>
+        </div>
+        <div id="controls">
+          <button id="fs-btn" class="ctl" type="button" title="Layar penuh (F)">⛶ Layar penuh</button>
+          <button id="rec-btn" class="ctl hidden" type="button">● Rekam</button>
+          <button id="exit-btn" class="ctl hidden" type="button">Keluar</button>
+        </div>
+      </main>
+    </div>
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

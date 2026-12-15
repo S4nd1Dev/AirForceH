@@ -5,7 +5,15 @@ import { initLandmarker, getNosePosition } from "./landmark.js";
 import { startAudioTriggers } from "./audio_fx.js";
 import { createGame, updateGame, drawGame } from "./game.js";
 import { GameRecorder, downloadBlob } from "./recorder.js";
+import {
+  enterFullscreen,
+  isFullscreen,
+  isFullscreenSupported,
+  onFullscreenChange,
+  toggleFullscreen,
+} from "./fullscreen.js";
 
+const stage = document.getElementById("stage");
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
 const video = document.getElementById("cam");
@@ -16,6 +24,7 @@ const startBtn = document.getElementById("start-btn");
 const statusEl = document.getElementById("status");
 const exitBtn = document.getElementById("exit-btn");
 const recBtn = document.getElementById("rec-btn");
+const fsBtn = document.getElementById("fs-btn");
 
 const fpsMeter = new FpsMeter();
 const game = createGame();
@@ -148,6 +157,7 @@ async function toggleRecording() {
  * Dipanggil dari klik tombol karena izin media wajib berasal dari gestur pengguna.
  */
 async function start() {
+  enterFullscreen(stage); // harus dipanggil sinkron dari klik, sebelum await apa pun
   startBtn.disabled = true;
   statusEl.textContent = "Meminta izin kamera dan mikrofon...";
   try {
@@ -193,6 +203,21 @@ async function stopCamera() {
 startBtn.addEventListener("click", start);
 exitBtn.addEventListener("click", stopCamera);
 recBtn.addEventListener("click", toggleRecording);
+
+/** Menyesuaikan teks tombol layar penuh dengan status sekarang. */
+function syncFullscreenButton() {
+  fsBtn.textContent = isFullscreen() ? "✕ Keluar layar penuh" : "⛶ Layar penuh";
+}
+
+if (isFullscreenSupported(stage)) {
+  fsBtn.addEventListener("click", () => toggleFullscreen(stage));
+  onFullscreenChange(syncFullscreenButton);
+  window.addEventListener("keydown", (e) => {
+    if (e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && !e.altKey) toggleFullscreen(stage);
+  });
+} else {
+  fsBtn.classList.add("hidden"); // mis. iPhone: layar penuh elemen tidak didukung
+}
 
 canvas.width = CONFIG.canvas.width;
 canvas.height = CONFIG.canvas.height;
