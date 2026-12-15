@@ -76,25 +76,38 @@ function toDb(rms) {
 }
 
 /**
+ * Membuat AudioContext dan langsung meng-aktifkannya (resume).
+ * Di iOS Safari, ini HARUS dipanggil secara sinkron di dalam handler klik/sentuh
+ * (sebelum await apa pun), kalau tidak konteks tetap "suspended" dan audio tidak pernah berjalan.
+ * @returns {AudioContext}
+ */
+export function createAudioContext() {
+  const Ctor = window.AudioContext ?? window.webkitAudioContext;
+  const ctx = new Ctor();
+  if (ctx.state === "suspended") ctx.resume().catch(() => {});
+  return ctx;
+}
+
+/**
  * Memulai analisis audio dari stream mikrofon.
- * Harus dipanggil setelah gestur pengguna (AudioContext butuh interaksi untuk aktif).
  * @param {MediaStream} stream stream yang berisi track audio
- * @param {{onPew?: Function, onBomb?: Function}} handlers callback saat tembakan / bom terdeteksi
+ * @param {{onPew?: Function, onBomb?: Function}} [handlers] callback saat tembakan / bom terdeteksi
+ * @param {AudioContext} [audioCtx] konteks audio yang sudah dibuat dari gestur pengguna
+ *   (lihat createAudioContext). Jika tidak diberikan, dibuat di sini.
  * @returns {{update: (now:number) => {level:number, floor:number, threshold:number, fired:boolean, pitchHz:number, bombFired:boolean, bombCooldownMs:number, bombCooldownLeftMs:number}, stop: () => void}}
  */
-export function startAudioTriggers(stream, handlers = {}) {
+export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudioContext()) {
   if (stream.getAudioTracks().length === 0) {
     throw new Error("Stream tidak memiliki track mikrofon.");
   }
 
   const cfg = CONFIG.shoot;
-  const audioCtx = new AudioContext();
   const source = audioCtx.createMediaStreamSource(stream);
   const analyser = audioCtx.createAnalyser();
   analyser.fftSize = cfg.fftSize;
   analyser.smoothingTimeConstant = 0;
   source.connect(analyser); // tidak disambung ke destination agar tidak terjadi feedback
-  if (audioCtx.state === "suspended") audioCtx.resume();
+  if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
 
   const pcfg = CONFIG.pitch;
   const pitchAnalyser = audioCtx.createAnalyser();
@@ -179,7 +192,7 @@ export function startAudioTriggers(stream, handlers = {}) {
 
   function stop() {
     source.disconnect();
-    audioCtx.close();
+    audioCtx.close().catch(() => {});
   }
 
   return { update, stop };
