@@ -3,6 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#05070f" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>NoseDive Ace</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
@@ -20,7 +23,8 @@
           <p>Gerakkan hidung untuk terbang. Bersuara <b>keras</b> ("pew!") untuk menembak dan tahan <b>nada tinggi</b> ("iiiiih") untuk bom.</p>
           <button id="start-btn">Mulai</button>
           <p id="status"></p>
-          <p class="hint">Layar penuh otomatis saat Mulai. Tekan F untuk beralih layar penuh.</p>
+          <p class="hint">Layar penuh otomatis saat Mulai.<span class="hint-key"> Tekan F untuk beralih layar penuh.</span></p>
+          <p class="hint hint-touch">Sandarkan ponsel di tempat yang stabil, wajah sekitar 30-40 cm dari layar.</p>
         </div>
         <div id="controls">
           <button id="fs-btn" class="ctl" type="button" title="Layar penuh (F)">⛶ Layar penuh</button>
@@ -28,6 +32,17 @@
           <button id="exit-btn" class="ctl hidden" type="button">Keluar</button>
         </div>
       </main>
+
+      <!-- Muncul hanya di ponsel yang sedang portrait (diatur di style.css). Di dalam #stage supaya tetap terlihat saat layar penuh. -->
+      <div id="rotate-hint" role="alert">
+        <svg viewBox="0 0 64 64" aria-hidden="true">
+          <rect x="20" y="6" width="24" height="52" rx="5" fill="none" stroke="#e8ecff" stroke-width="3" />
+          <circle cx="32" cy="51" r="2" fill="#e8ecff" />
+        </svg>
+        <h2>Putar ponselmu ke landscape</h2>
+        <p>Game ini dimainkan dengan layar mendatar. Jika layar tidak berputar, matikan kunci rotasi layar di ponselmu.</p>
+        <button id="rotate-btn" type="button">Putar otomatis</button>
+      </div>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>

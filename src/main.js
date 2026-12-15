@@ -2,13 +2,15 @@ import { CONFIG } from "./config.js";
 import { FpsMeter } from "./fps.js";
 import { openMedia } from "./capture.js";
 import { initLandmarker, getNosePosition } from "./landmark.js";
-import { startAudioTriggers } from "./audio_fx.js";
+import { createAudioContext, startAudioTriggers } from "./audio_fx.js";
 import { createGame, updateGame, drawGame } from "./game.js";
 import { GameRecorder, downloadBlob } from "./recorder.js";
 import {
+  canLockOrientation,
   enterFullscreen,
   isFullscreen,
   isFullscreenSupported,
+  lockLandscape,
   onFullscreenChange,
   toggleFullscreen,
 } from "./fullscreen.js";
@@ -25,6 +27,10 @@ const statusEl = document.getElementById("status");
 const exitBtn = document.getElementById("exit-btn");
 const recBtn = document.getElementById("rec-btn");
 const fsBtn = document.getElementById("fs-btn");
+const rotateBtn = document.getElementById("rotate-btn");
+
+/** Sama dengan aturan yang menampilkan pesan "putar ke landscape" di style.css. */
+const portraitBlock = window.matchMedia("(orientation: portrait) and (pointer: coarse) and (max-width: 600px)");
 
 const fpsMeter = new FpsMeter();
 const game = createGame();
@@ -149,8 +155,9 @@ function loop(now) {
     if (shoot) flashUntil = now + 120;
   }
 
-  // Game hanya berjalan setelah pemain klik Mulai; sebelum itu layar awal menampilkan keadaan beku.
-  if (running) updateGame(game, dt, { nose, shoot, bomb });
+  // Game hanya berjalan setelah klik Mulai, dan dijeda selama ponsel portrait
+  // (saat itu layar tertutup pesan "putar ke landscape", jadi musuh tidak boleh menyerang).
+  if (running && !portraitBlock.matches) updateGame(game, dt, { nose, shoot, bomb });
   drawGame(ctx, game);
   if (running) drawPreview();
   if (lastAudio) {
@@ -200,16 +207,33 @@ async function toggleRecording() {
 }
 
 /**
+ * Melepas semua sumber media: analisis audio (beserta AudioContext-nya), track kamera + mikrofon,
+ * dan elemen video. Aman dipanggil berulang.
+ */
+function releaseMedia() {
+  audio?.stop();
+  audio = null;
+  lastAudio = null;
+  stream?.getTracks().forEach((track) => track.stop());
+  stream = null;
+  video.srcObject = null;
+}
+
+/**
  * Alur mulai: izin kamera/mikrofon, mulai analisis audio, muat model, lalu sembunyikan overlay.
  * Dipanggil dari klik tombol karena izin media wajib berasal dari gestur pengguna.
  */
 async function start() {
-  enterFullscreen(stage); // harus dipanggil sinkron dari klik, sebelum await apa pun
+  // Dua baris berikut harus berjalan sinkron di dalam klik, sebelum await apa pun:
+  // layar penuh + kunci landscape (Android), dan AudioContext (syarat iOS Safari).
+  enterFullscreen(stage).then(lockLandscape);
+  const audioCtx = createAudioContext();
+
   startBtn.disabled = true;
   statusEl.textContent = "Meminta izin kamera dan mikrofon...";
   try {
     stream = await openMedia(video);
-    audio = startAudioTriggers(stream);
+    audio = startAudioTriggers(stream, {}, audioCtx);
     recorder = GameRecorder.isSupported() ? new GameRecorder(canvas, stream) : null;
     exitBtn.classList.remove("hidden");
     statusEl.textContent = "Memuat model deteksi wajah...";
@@ -220,6 +244,10 @@ async function start() {
     overlay.classList.add("hidden");
     recBtn.classList.toggle("hidden", !recorder);
   } catch (err) {
+    if (!audio) audioCtx.close().catch(() => {}); // belum dipakai analisis audio
+    releaseMedia(); // jangan biarkan kamera menyala setelah gagal
+    recorder = null;
+    exitBtn.classList.add("hidden");
     statusEl.textContent = err.message;
     startBtn.disabled = false;
   }
@@ -235,12 +263,7 @@ async function stopCamera() {
   recorder = null;
   recBtn.classList.add("hidden");
   running = false;
-  audio?.stop();
-  audio = null;
-  lastAudio = null;
-  stream?.getTracks().forEach((track) => track.stop());
-  stream = null;
-  video.srcObject = null;
+  releaseMedia();
   latencyEl.textContent = "Deteksi: -- ms";
   statusEl.textContent = "Kamera dimatikan. Klik Mulai untuk lanjut.";
   startBtn.disabled = false;
@@ -265,6 +288,14 @@ if (isFullscreenSupported(stage)) {
   });
 } else {
   fsBtn.classList.add("hidden"); // mis. iPhone: layar penuh elemen tidak didukung
+}
+
+// Tombol "Putar otomatis" di pesan landscape: layar penuh lalu kunci landscape.
+// Hanya ada di browser yang mendukung kunci orientasi (Android); di iPhone pemain memutar sendiri.
+if (canLockOrientation()) {
+  rotateBtn.addEventListener("click", () => enterFullscreen(stage).then(lockLandscape));
+} else {
+  rotateBtn.classList.add("hidden");
 }
 
 canvas.width = CONFIG.canvas.width;
