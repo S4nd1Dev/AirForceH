@@ -1,6 +1,7 @@
 /**
- * Modul fullscreen: pembungkus Fullscreen API (termasuk awalan webkit untuk Safari).
- * Semua fungsi aman dipanggil di browser yang tidak mendukung (tidak melempar error).
+ * Modul fullscreen: pembungkus Fullscreen API (termasuk awalan webkit untuk Safari)
+ * dan pengunci orientasi layar. Semua fungsi aman dipanggil di browser yang tidak
+ * mendukung (tidak melempar error).
  */
 
 /**
@@ -60,4 +61,28 @@ export function toggleFullscreen(el) {
 export function onFullscreenChange(callback) {
   document.addEventListener("fullscreenchange", callback);
   document.addEventListener("webkitfullscreenchange", callback);
+}
+
+/**
+ * Apakah browser menyediakan kunci orientasi layar.
+ * Umumnya hanya Chrome/Android; iOS Safari tidak menyediakannya.
+ * @returns {boolean}
+ */
+export function canLockOrientation() {
+  return typeof screen.orientation?.lock === "function";
+}
+
+/**
+ * Mencoba mengunci layar ke landscape. Di Chrome Android ini hanya berhasil saat layar penuh,
+ * jadi panggil setelah enterFullscreen(). Gagal diam-diam di browser yang tidak mendukung.
+ * @returns {Promise<boolean>} true jika berhasil dikunci
+ */
+export async function lockLandscape() {
+  if (!canLockOrientation()) return false;
+  try {
+    await screen.orientation.lock("landscape");
+    return true;
+  } catch {
+    return false;
+  }
 }
