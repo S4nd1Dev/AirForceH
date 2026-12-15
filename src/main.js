@@ -149,7 +149,8 @@ function loop(now) {
     if (shoot) flashUntil = now + 120;
   }
 
-  updateGame(game, dt, { nose, shoot, bomb });
+  // Game hanya berjalan setelah pemain klik Mulai; sebelum itu layar awal menampilkan keadaan beku.
+  if (running) updateGame(game, dt, { nose, shoot, bomb });
   drawGame(ctx, game);
   if (running) drawPreview();
   if (lastAudio) {
@@ -214,6 +215,7 @@ async function start() {
     statusEl.textContent = "Memuat model deteksi wajah...";
     await initLandmarker();
     if (!stream) return; // tombol Keluar ditekan saat model masih dimuat
+    Object.assign(game, createGame(game.highScore)); // ronde baru: musuh mulai muncul dari nol
     running = true;
     overlay.classList.add("hidden");
     recBtn.classList.toggle("hidden", !recorder);
