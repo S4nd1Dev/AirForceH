@@ -65,4 +65,9 @@ export const CONFIG = {
     invulnerableSec: 1.5, // kedap setelah terkena musuh
     restartDelaySec: 1.2, // jeda sebelum game over bisa di-restart dengan suara
   },
+    // Perekaman video bersuara (lihat recorder.js).
+  record: {
+    fps: 30, // frame rate rekaman dari canvas
+    videoBitsPerSecond: 4_000_000, // ~4 Mbps, cukup tajam untuk 960x540
+  },
 };

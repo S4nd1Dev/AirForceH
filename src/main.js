@@ -4,6 +4,7 @@ import { openMedia } from "./capture.js";
 import { initLandmarker, getNosePosition } from "./landmark.js";
 import { startAudioTriggers } from "./audio_fx.js";
 import { createGame, updateGame, drawGame } from "./game.js";
+import { GameRecorder, downloadBlob } from "./recorder.js";
 
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
@@ -14,6 +15,7 @@ const overlay = document.getElementById("overlay");
 const startBtn = document.getElementById("start-btn");
 const statusEl = document.getElementById("status");
 const exitBtn = document.getElementById("exit-btn");
+const recBtn = document.getElementById("rec-btn");
 
 const fpsMeter = new FpsMeter();
 const game = createGame();
@@ -25,6 +27,8 @@ let lastAudio = null;
 let flashUntil = 0;
 /** @type {MediaStream | null} */
 let stream = null;
+/** @type {GameRecorder | null} */
+let recorder = null;
 
 /**
  * Menggambar pratinjau kamera (dicerminkan) di pojok kanan atas sebagai umpan balik posisi wajah.
@@ -98,7 +102,45 @@ function loop(now) {
   if (running) drawPreview();
   if (lastAudio) drawMicMeter(lastAudio, now);
   fpsEl.textContent = `FPS: ${fpsMeter.tick().toFixed(0)}`;
+  if (recorder?.recording) recBtn.textContent = `■ Berhenti ${formatTime(recorder.elapsedSec)}`;
   requestAnimationFrame(loop);
+}
+
+/**
+ * Memformat detik menjadi mm:ss.
+ * @param {number} sec
+ * @returns {string}
+ */
+function formatTime(sec) {
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+/**
+ * Menghentikan rekaman yang sedang berjalan lalu mengunduh hasilnya sebagai file.
+ * @returns {Promise<void>}
+ */
+async function finishRecording() {
+  if (!recorder) return;
+  const blob = await recorder.stop();
+  recBtn.classList.remove("recording");
+  recBtn.textContent = "● Rekam";
+  if (blob && blob.size > 0) downloadBlob(blob);
+}
+
+/**
+ * Tombol Rekam/Berhenti: mulai merekam, atau berhenti lalu mengunduh videonya.
+ * @returns {Promise<void>}
+ */
+async function toggleRecording() {
+  if (!recorder) return;
+  if (recorder.recording) {
+    await finishRecording();
+  } else {
+    recorder.start();
+    recBtn.classList.add("recording");
+  }
 }
 
 /**
@@ -111,12 +153,14 @@ async function start() {
   try {
     stream = await openMedia(video);
     audio = startAudioTriggers(stream);
+    recorder = GameRecorder.isSupported() ? new GameRecorder(canvas, stream) : null;
     exitBtn.classList.remove("hidden");
     statusEl.textContent = "Memuat model deteksi wajah...";
     await initLandmarker();
     if (!stream) return; // tombol Keluar ditekan saat model masih dimuat
     running = true;
     overlay.classList.add("hidden");
+    recBtn.classList.toggle("hidden", !recorder);
   } catch (err) {
     statusEl.textContent = err.message;
     startBtn.disabled = false;
@@ -124,10 +168,14 @@ async function start() {
 }
 
 /**
- * Keluar dari kamera: hentikan track kamera + mikrofon dan analisis audio,
- * lalu tampilkan lagi overlay agar pemain bisa klik Mulai untuk lanjut.
+ * Keluar dari kamera: simpan rekaman yang masih berjalan (jika ada), hentikan track
+ * kamera + mikrofon dan analisis audio, lalu tampilkan lagi overlay agar pemain bisa klik Mulai.
+ * @returns {Promise<void>}
  */
-function stopCamera() {
+async function stopCamera() {
+  if (recorder?.recording) await finishRecording(); // harus sebelum track mikrofon dimatikan
+  recorder = null;
+  recBtn.classList.add("hidden");
   running = false;
   audio?.stop();
   audio = null;
@@ -144,6 +192,7 @@ function stopCamera() {
 
 startBtn.addEventListener("click", start);
 exitBtn.addEventListener("click", stopCamera);
+recBtn.addEventListener("click", toggleRecording);
 
 canvas.width = CONFIG.canvas.width;
 canvas.height = CONFIG.canvas.height;
