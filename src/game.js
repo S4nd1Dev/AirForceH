@@ -1,17 +1,31 @@
 import { CONFIG } from "./config.js";
+import {
+  drawBackground,
+  drawDashWarning,
+  drawEnemy,
+  drawEnemyBullet,
+  drawPlayerBullet,
+  drawPlayerShip,
+} from "./sprites.js";
+import { ENEMY_BULLET_RADIUS, createEnemy, pickEnemyType, updateEnemy } from "./enemies.js";
 
 /**
- * Modul game: state pesawat, peluru, musuh, bom, skor, nyawa.
+ * Modul game: state pesawat, peluru, musuh, bom, skor, kombo, dan nyawa.
  * Pesawat mengikuti hidung, menembak saat suara keras terdeteksi, dan membom saat nada tinggi terdeteksi.
  *
  * Koordinat semua objek ternormalisasi (0..1). Untuk jarak, selisih x dikalikan rasio aspek
  * sehingga semua perhitungan tabrakan berada dalam satuan "tinggi layar".
+ *
+ * Aturan musuh yang lolos: tidak mengurangi nyawa (supaya kegagalan deteksi suara tidak terlalu
+ * menghukum pemain), tetapi tidak memberi poin, memotong skor, dan mereset kombo.
  */
 
 const ASPECT = CONFIG.canvas.width / CONFIG.canvas.height;
 const BULLET_R = CONFIG.bullet.radius / CONFIG.canvas.height; // radius peluru (piksel) ke satuan tinggi layar
 const BLAST_SEC = 0.35; // durasi efek ledakan kecil
+const POPUP_SEC = 0.9; // durasi teks melayang (+poin / lolos)
 const MAX_DT = 0.05; // batas dt agar tab yang sempat di-background tidak membuat objek melompat
+const SHIP_SIZE = 24; // setengah tinggi gambar pesawat, piksel
 
 /**
  * Interpolasi linear.
@@ -46,12 +60,15 @@ export function createGame(highScore = 0) {
     faceDetected: false,
     lives: CONFIG.player.lives,
     score: 0,
+    combo: 0, // jumlah musuh dikalahkan berturut-turut tanpa terkena/kecolongan
     highScore,
     spawnTimer: CONFIG.enemy.firstSpawnDelay,
     bullets: [],
+    enemyBullets: [],
     bombs: [],
     enemies: [],
     blasts: [], // efek ledakan kecil saat musuh/pesawat hancur
+    popups: [], // teks melayang: +poin atau LOLOS
   };
 }
 
@@ -64,7 +81,8 @@ export function fireBullet(game) {
 }
 
 /**
- * Meledakkan bom: gelombang kejut melebar dari posisi pesawat dan menghancurkan musuh di dalam radiusnya.
+ * Meledakkan bom: gelombang kejut melebar dari posisi pesawat, menghancurkan musuh
+ * dan menghapus peluru musuh di dalam radiusnya.
  * @param {object} game
  */
 export function fireBomb(game) {
@@ -81,28 +99,35 @@ function difficulty(game) {
 }
 
 /**
- * Memunculkan satu musuh di tepi atas pada posisi x acak.
- * Peluang musuh heavy ikut naik bersama kesulitan.
+ * Pengali skor dari kombo saat ini (1 sampai comboMaxMult).
+ * @param {number} combo
+ * @returns {number}
+ */
+function comboMultiplier(combo) {
+  const s = CONFIG.scoring;
+  return Math.min(s.comboMaxMult, 1 + Math.floor(combo / s.comboStep));
+}
+
+/**
+ * Menambah teks melayang.
+ * @param {object} game
+ * @param {number} x
+ * @param {number} y
+ * @param {string} text
+ * @param {string} color
+ */
+function addPopup(game, x, y, text, color) {
+  game.popups.push({ x, y, text, color, age: 0 });
+}
+
+/**
+ * Memunculkan satu musuh dengan jenis yang dipilih sesuai kesulitan dan jumlah penembak yang hidup.
  * @param {object} game
  */
 function spawnEnemy(game) {
-  const cfg = CONFIG.enemy;
   const d = difficulty(game);
-  const def = Math.random() < lerp(0, cfg.heavyChance, d) ? cfg.heavy : cfg.basic;
-  const margin = 0.1;
-  const baseX = margin + Math.random() * (1 - 2 * margin);
-  game.enemies.push({
-    def,
-    hp: def.hp,
-    baseX,
-    x: baseX,
-    y: -def.radius,
-    speed: lerp(cfg.speedStart, cfg.speedEnd, d) * def.speedMul,
-    phase: Math.random() * Math.PI * 2,
-    age: 0,
-    flash: 0, // sisa waktu kilatan putih saat terkena peluru
-    dead: false,
-  });
+  const shooters = game.enemies.filter((e) => e.def.shooter && !e.dead).length;
+  game.enemies.push(createEnemy(pickEnemyType(d, shooters), d));
 }
 
 /**
@@ -119,22 +144,7 @@ function updateSpawner(game, dt) {
 }
 
 /**
- * Menggerakkan musuh turun sambil bergoyang; musuh yang lolos lewat bawah layar dibuang tanpa penalti.
- * @param {object} game
- * @param {number} dt
- */
-function updateEnemies(game, dt) {
-  for (const e of game.enemies) {
-    e.age += dt;
-    e.y += e.speed * dt;
-    e.x = e.baseX + Math.sin(e.age * CONFIG.enemy.swayFreq + e.phase) * CONFIG.enemy.swayAmp;
-    e.flash = Math.max(0, e.flash - dt);
-    if (e.y - e.def.radius > 1) e.dead = true;
-  }
-}
-
-/**
- * Menghancurkan musuh: tandai mati, tambah skor (opsional), dan buat efek ledakan.
+ * Menghancurkan musuh: tandai mati, tambah skor berpengali kombo (opsional), dan buat efek ledakan.
  * @param {object} game
  * @param {object} e
  * @param {boolean} [scored=true] false bila musuh hancur karena menabrak pemain
@@ -143,10 +153,27 @@ function destroyEnemy(game, e, scored = true) {
   if (e.dead) return;
   e.dead = true;
   if (scored) {
-    game.score += e.def.points;
+    game.combo += 1;
+    const points = e.def.points * comboMultiplier(game.combo);
+    game.score += points;
     game.highScore = Math.max(game.highScore, game.score);
+    addPopup(game, e.x, e.y, `+${points}`, "#ffe066");
   }
-  game.blasts.push({ x: e.x, y: e.y, age: 0, size: e.def.radius * 2.2, color: e.def.color });
+  game.blasts.push({ x: e.x, y: e.y, age: 0, size: e.def.radius * 2.2, color: "#ffb347" });
+}
+
+/**
+ * Menerapkan penalti musuh lolos: tanpa poin, skor dipotong, kombo direset. Nyawa tidak berkurang.
+ * @param {object} game
+ * @param {object} e
+ */
+function penalizeEscape(game, e) {
+  const loss = Math.min(game.score, Math.ceil(e.def.points * CONFIG.scoring.escapePenaltyRatio));
+  game.score -= loss;
+  game.combo = 0;
+  const px = Math.min(0.9, Math.max(0.1, e.x));
+  const py = Math.min(0.92, Math.max(0.1, e.y));
+  addPopup(game, px, py, loss > 0 ? `LOLOS -${loss}` : "LOLOS", "#ff6b6b");
 }
 
 /**
@@ -161,7 +188,24 @@ function damageEnemy(game, e) {
 }
 
 /**
- * Menggerakkan peluru ke atas lalu memeriksa tabrakannya dengan musuh.
+ * Menggerakkan semua musuh sesuai perilaku jenisnya dan memproses musuh yang lolos.
+ * @param {object} game
+ * @param {number} dt
+ */
+function updateEnemies(game, dt) {
+  const shoot = (x, y, vx, vy) => game.enemyBullets.push({ x, y, vx, vy, dead: false });
+  for (const e of game.enemies) {
+    if (e.dead) continue;
+    updateEnemy(e, dt, game.player, shoot);
+    if (e.escaped && !e.penalized) {
+      e.penalized = true;
+      penalizeEscape(game, e);
+    }
+  }
+}
+
+/**
+ * Menggerakkan peluru pemain ke atas lalu memeriksa tabrakannya dengan musuh.
  * Satu peluru hanya mengenai satu musuh.
  * @param {object} game
  * @param {number} dt
@@ -184,7 +228,21 @@ function updateBullets(game, dt) {
 }
 
 /**
- * Memperbesar gelombang bom dan menghancurkan semua musuh yang tersapu (tidak peduli HP).
+ * Menggerakkan peluru musuh dan membuang yang keluar layar.
+ * @param {object} game
+ * @param {number} dt
+ */
+function updateEnemyBullets(game, dt) {
+  for (const b of game.enemyBullets) {
+    b.x += b.vx * dt;
+    b.y += b.vy * dt;
+    if (b.x < -0.05 || b.x > 1.05 || b.y < -0.05 || b.y > 1.05) b.dead = true;
+  }
+}
+
+/**
+ * Memperbesar gelombang bom, menghancurkan semua musuh yang tersapu (tidak peduli HP),
+ * dan menghapus peluru musuh di dalam gelombang.
  * Radius hit disamakan dengan radius gambar (maxRadius dihitung relatif lebar layar).
  * @param {object} game
  * @param {number} dt
@@ -196,16 +254,20 @@ function updateBombs(game, dt) {
     for (const e of game.enemies) {
       if (!e.dead && dist(e, bm) <= r + e.def.radius) destroyEnemy(game, e);
     }
+    for (const b of game.enemyBullets) {
+      if (!b.dead && dist(b, bm) <= r) b.dead = true;
+    }
   }
   game.bombs = game.bombs.filter((bm) => bm.age < CONFIG.bomb.duration);
 }
 
 /**
- * Mengurangi satu nyawa, memberi masa kedap, dan memicu game over bila nyawa habis.
+ * Mengurangi satu nyawa, mereset kombo, memberi masa kedap, dan memicu game over bila nyawa habis.
  * @param {object} game
  */
 function loseLife(game) {
   game.lives -= 1;
+  game.combo = 0;
   game.player.invulnerable = CONFIG.player.invulnerableSec;
   game.blasts.push({ x: game.player.x, y: game.player.y, age: 0, size: 0.1, color: "#4fd1ff" });
   if (game.lives <= 0) {
@@ -215,12 +277,20 @@ function loseLife(game) {
 }
 
 /**
- * Memeriksa tabrakan musuh dengan pesawat. Dilewati selama masa kedap.
- * Musuh yang menabrak ikut hancur (tanpa poin).
+ * Memeriksa tabrakan pemain dengan peluru musuh dan tubuh musuh. Dilewati selama masa kedap.
+ * Peluru dan musuh yang mengenai pemain ikut hancur (musuh tanpa poin).
  * @param {object} game
  */
 function updatePlayerHits(game) {
   if (game.player.invulnerable > 0) return;
+  for (const b of game.enemyBullets) {
+    if (b.dead) continue;
+    if (dist(b, game.player) <= ENEMY_BULLET_RADIUS + CONFIG.player.hitRadius) {
+      b.dead = true;
+      loseLife(game);
+      return;
+    }
+  }
   for (const e of game.enemies) {
     if (e.dead) continue;
     if (dist(e, game.player) <= e.def.radius + CONFIG.player.hitRadius) {
@@ -232,13 +302,15 @@ function updatePlayerHits(game) {
 }
 
 /**
- * Menua efek ledakan dan membuang yang sudah selesai.
+ * Menua efek ledakan dan teks melayang, membuang yang sudah selesai.
  * @param {object} game
  * @param {number} dt
  */
-function updateBlasts(game, dt) {
+function updateEffects(game, dt) {
   for (const b of game.blasts) b.age += dt;
   game.blasts = game.blasts.filter((b) => b.age < BLAST_SEC);
+  for (const p of game.popups) p.age += dt;
+  game.popups = game.popups.filter((p) => p.age < POPUP_SEC);
 }
 
 /**
@@ -255,7 +327,7 @@ export function updateGame(game, dt, input) {
   game.time += step;
   const nose = input?.nose ?? null;
   game.faceDetected = nose !== null;
-  updateBlasts(game, step);
+  updateEffects(game, step);
 
   if (game.phase === "gameover") {
     if (input?.shoot && game.time - game.overAt >= CONFIG.player.restartDelaySec) {
@@ -276,66 +348,39 @@ export function updateGame(game, dt, input) {
   updateSpawner(game, step);
   updateEnemies(game, step);
   updateBullets(game, step);
+  updateEnemyBullets(game, step);
   updateBombs(game, step);
   updatePlayerHits(game);
   game.enemies = game.enemies.filter((e) => !e.dead);
+  game.enemyBullets = game.enemyBullets.filter((b) => !b.dead);
 }
 
 /**
- * Membuat path poligon beraturan.
+ * Menulis teks dengan garis tepi gelap agar terbaca di atas latar apa pun.
+ * Warna isian harus sudah diatur lewat ctx.fillStyle.
  * @param {CanvasRenderingContext2D} ctx
- * @param {number} cx
- * @param {number} cy
- * @param {number} r
- * @param {number} sides
- * @param {number} rot sudut awal (radian)
+ * @param {string} text
+ * @param {number} x
+ * @param {number} y
  */
-function polygon(ctx, cx, cy, r, sides, rot) {
-  ctx.beginPath();
-  for (let i = 0; i < sides; i++) {
-    const a = rot + (i * 2 * Math.PI) / sides;
-    const px = cx + Math.cos(a) * r;
-    const py = cy + Math.sin(a) * r;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
-  ctx.closePath();
+function label(ctx, text, x, y) {
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "rgba(5,7,15,0.9)";
+  ctx.strokeText(text, x, y);
+  ctx.fillText(text, x, y);
 }
 
 /**
- * Menggambar semua peluru.
+ * Menggambar semua musuh; dasher yang sedang membidik diberi jalur peringatan lebih dulu.
  * @param {CanvasRenderingContext2D} ctx
- * @param {Array<{x:number,y:number}>} bullets
+ * @param {object} game
  */
-function drawBullets(ctx, bullets) {
-  const w = ctx.canvas.width;
-  const h = ctx.canvas.height;
-  ctx.fillStyle = CONFIG.bullet.color;
-  for (const b of bullets) {
-    ctx.beginPath();
-    ctx.arc(b.x * w, b.y * h, CONFIG.bullet.radius, 0, Math.PI * 2);
-    ctx.fill();
+function drawEnemies(ctx, game) {
+  for (const e of game.enemies) {
+    if (e.def.id === "dasher" && e.state === "aim") drawDashWarning(ctx, e, game.time);
   }
-}
-
-/**
- * Menggambar musuh. Musuh heavy memudar mengikuti sisa HP, dan berkilat putih saat terkena peluru.
- * @param {CanvasRenderingContext2D} ctx
- * @param {Array<object>} enemies
- */
-function drawEnemies(ctx, enemies) {
-  const w = ctx.canvas.width;
-  const h = ctx.canvas.height;
-  for (const e of enemies) {
-    polygon(ctx, e.x * w, e.y * h, e.def.radius * h, e.def.sides, Math.PI / 2);
-    ctx.globalAlpha = 0.45 + 0.55 * (e.hp / e.def.hp);
-    ctx.fillStyle = e.flash > 0 ? "#ffffff" : e.def.color;
-    ctx.fill();
-    ctx.globalAlpha = 1;
-    ctx.strokeStyle = "rgba(255,255,255,0.6)";
-    ctx.lineWidth = 2;
-    ctx.stroke();
-  }
+  for (const e of game.enemies) drawEnemy(ctx, e, game.time);
 }
 
 /**
@@ -382,29 +427,27 @@ function drawBlasts(ctx, blasts) {
 }
 
 /**
- * Menggambar pesawat sederhana (segitiga). Berkedip selama masa kedap.
+ * Menggambar teks melayang (naik pelan dan memudar).
  * @param {CanvasRenderingContext2D} ctx
- * @param {{x:number,y:number,invulnerable:number}} player
- * @param {number} time waktu game, untuk irama kedipan
+ * @param {Array<{x:number,y:number,age:number,text:string,color:string}>} popups
  */
-function drawShip(ctx, player, time) {
-  if (player.invulnerable > 0 && Math.floor(time * 10) % 2 === 0) return;
+function drawPopups(ctx, popups) {
   const w = ctx.canvas.width;
   const h = ctx.canvas.height;
-  const cx = player.x * w;
-  const cy = player.y * h;
-  ctx.fillStyle = "#4fd1ff";
-  ctx.beginPath();
-  ctx.moveTo(cx, cy - 22);
-  ctx.lineTo(cx - 16, cy + 16);
-  ctx.lineTo(cx, cy + 8);
-  ctx.lineTo(cx + 16, cy + 16);
-  ctx.closePath();
-  ctx.fill();
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.font = "bold 16px monospace";
+  for (const p of popups) {
+    const t = p.age / POPUP_SEC;
+    ctx.globalAlpha = 1 - t;
+    ctx.fillStyle = p.color;
+    label(ctx, p.text, p.x * w, p.y * h - t * 0.06 * h);
+  }
+  ctx.restore();
 }
 
 /**
- * Menggambar skor, rekor, dan nyawa di tengah atas layar.
+ * Menggambar skor, rekor, nyawa, dan kombo di tengah atas layar.
  * @param {CanvasRenderingContext2D} ctx
  * @param {object} game
  */
@@ -414,16 +457,22 @@ function drawHud(ctx, game) {
   ctx.textAlign = "center";
   ctx.fillStyle = "#e8ecff";
   ctx.font = "bold 24px monospace";
-  ctx.fillText(`SKOR ${game.score}`, cx, 32);
+  label(ctx, `SKOR ${game.score}`, cx, 32);
   ctx.font = "12px monospace";
   ctx.fillStyle = "#9aa3c7";
-  ctx.fillText(`REKOR ${game.highScore}`, cx, 50);
+  label(ctx, `REKOR ${game.highScore}`, cx, 50);
 
   ctx.font = "20px monospace";
   const gap = 24;
   for (let i = 0; i < CONFIG.player.lives; i++) {
-    ctx.fillStyle = i < game.lives ? "#ff5c7a" : "rgba(255,255,255,0.2)";
-    ctx.fillText("♥", cx + (i - (CONFIG.player.lives - 1) / 2) * gap, 76);
+    ctx.fillStyle = i < game.lives ? "#ff5c7a" : "rgba(255,255,255,0.25)";
+    label(ctx, "♥", cx + (i - (CONFIG.player.lives - 1) / 2) * gap, 76);
+  }
+
+  if (game.combo >= 2) {
+    ctx.font = "bold 15px monospace";
+    ctx.fillStyle = comboMultiplier(game.combo) > 1 ? CONFIG.bomb.color : "#e8ecff";
+    label(ctx, `KOMBO ${game.combo}  x${comboMultiplier(game.combo)}`, cx, 98);
   }
   ctx.restore();
 }
@@ -459,13 +508,20 @@ function drawGameOver(ctx, game) {
  * @param {object} game
  */
 export function drawGame(ctx, game) {
-  ctx.fillStyle = "#05070f";
-  ctx.fillRect(0, 0, ctx.canvas.width, ctx.canvas.height);
-  drawEnemies(ctx, game.enemies);
-  drawBullets(ctx, game.bullets);
+  drawBackground(ctx, game.time);
+  drawEnemies(ctx, game);
+  for (const b of game.enemyBullets) drawEnemyBullet(ctx, b, ENEMY_BULLET_RADIUS, game.time);
+  for (const b of game.bullets) drawPlayerBullet(ctx, b);
   drawBombs(ctx, game.bombs);
   drawBlasts(ctx, game.blasts);
-  if (game.phase === "playing") drawShip(ctx, game.player, game.time);
+
+  const p = game.player;
+  const blinkOff = p.invulnerable > 0 && Math.floor(game.time * 10) % 2 === 0;
+  if (game.phase === "playing" && !blinkOff) {
+    drawPlayerShip(ctx, p.x * ctx.canvas.width, p.y * ctx.canvas.height, SHIP_SIZE, game.time);
+  }
+
+  drawPopups(ctx, game.popups);
   drawHud(ctx, game);
 
   if (game.phase === "gameover") {

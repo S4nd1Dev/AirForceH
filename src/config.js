@@ -45,27 +45,31 @@ export const CONFIG = {
   bomb: { duration: 0.7, maxRadius: 0.55, color: "#ff9d2e" }, // duration detik; maxRadius relatif lebar layar
   bullet: { speed: 1.4, radius: 4, color: "#ffe066" }, // speed dalam layar/detik (ternormalisasi)
 
-    // Musuh: semua jarak/kecepatan dalam satuan tinggi layar (ternormalisasi), kecepatan per detik.
+  // Musuh: parameter kemunculan dan kecepatan umum. Definisi tiap jenis musuh ada di enemies.js.
+  // Semua jarak/kecepatan dalam satuan tinggi layar (ternormalisasi), kecepatan per detik.
   enemy: {
     firstSpawnDelay: 1.0, // jeda sebelum musuh pertama (detik)
-    startInterval: 1.3, // jarak antar kemunculan di awal permainan (detik)
-    minInterval: 0.45, // jarak antar kemunculan paling cepat (saat kesulitan maksimum)
+    startInterval: 1.4, // jarak antar kemunculan di awal permainan (detik)
+    minInterval: 0.6, // jarak antar kemunculan paling cepat (saat kesulitan maksimum)
     rampSeconds: 90, // waktu sampai kesulitan mencapai maksimum
     speedStart: 0.14, // kecepatan turun di awal
-    speedEnd: 0.3, // kecepatan turun saat kesulitan maksimum
-    heavyChance: 0.3, // peluang munculnya musuh heavy saat kesulitan maksimum
+    speedEnd: 0.28, // kecepatan turun saat kesulitan maksimum
     swayAmp: 0.04, // simpangan goyang kiri-kanan (relatif lebar layar)
     swayFreq: 1.6, // kecepatan goyangan (rad/detik)
-    basic: { hp: 1, radius: 0.04, points: 10, speedMul: 1, sides: 3, color: "#ff5c7a" },
-    heavy: { hp: 3, radius: 0.065, points: 40, speedMul: 0.6, sides: 6, color: "#b57cff" },
+  },
+  // Skor: kombo naik tiap musuh dikalahkan; musuh yang lolos memotong skor dan mereset kombo.
+  scoring: {
+    comboStep: 5, // setiap sekian kill berturut-turut, pengali naik 1
+    comboMaxMult: 4, // pengali skor maksimum
+    escapePenaltyRatio: 0.5, // skor yang dipotong = poin musuh x rasio ini (tidak sampai di bawah 0)
   },
   player: {
-    lives: 3,
+    lives: 5,
     hitRadius: 0.03, // radius tabrakan pesawat (satuan tinggi layar), sengaja lebih kecil dari gambarnya
     invulnerableSec: 1.5, // kedap setelah terkena musuh
     restartDelaySec: 1.2, // jeda sebelum game over bisa di-restart dengan suara
   },
-    // Perekaman video bersuara (lihat recorder.js).
+  // Perekaman video bersuara (lihat recorder.js).
   record: {
     fps: 30, // frame rate rekaman dari canvas
     videoBitsPerSecond: 4_000_000, // ~4 Mbps, cukup tajam untuk 960x540
