@@ -83,6 +83,49 @@ function drawMicMeter(a, now) {
 }
 
 /**
+ * Menggambar indikator cooldown bom di tengah bawah: bar yang terisi seiring waktu.
+ * Saat siap, bar berwarna bom dan berdenyut sebagai petunjuk bahwa nada tinggi bisa dipakai.
+ * @param {{bombCooldownMs:number, bombCooldownLeftMs:number}} a
+ * @param {number} now
+ */
+function drawBombCooldown(a, now) {
+  const w = 240;
+  const h = 16;
+  const x = (canvas.width - w) / 2;
+  const y = canvas.height - 34;
+  const ready = a.bombCooldownLeftMs <= 0;
+  const progress = 1 - a.bombCooldownLeftMs / a.bombCooldownMs;
+
+  ctx.save();
+  ctx.fillStyle = "rgba(5,7,15,0.7)";
+  ctx.fillRect(x - 3, y - 3, w + 6, h + 6);
+  ctx.fillStyle = "rgba(255,255,255,0.15)";
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = ready ? CONFIG.bomb.color : "#7a8099";
+  ctx.fillRect(x, y, w * progress, h);
+  if (ready) {
+    ctx.globalAlpha = 0.5 + 0.5 * Math.sin(now / 150);
+    ctx.strokeStyle = CONFIG.bomb.color;
+    ctx.lineWidth = 3;
+    ctx.strokeRect(x - 3, y - 3, w + 6, h + 6);
+    ctx.globalAlpha = 1;
+  }
+
+  const text = ready
+    ? "BOM SIAP: tahan nada tinggi (iiih)"
+    : `BOM ${(a.bombCooldownLeftMs / 1000).toFixed(1)} dtk`;
+  ctx.textAlign = "center";
+  ctx.font = "bold 13px monospace";
+  ctx.lineJoin = "round";
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = "rgba(5,7,15,0.9)";
+  ctx.strokeText(text, canvas.width / 2, y - 8);
+  ctx.fillStyle = ready ? CONFIG.bomb.color : "#e8ecff";
+  ctx.fillText(text, canvas.width / 2, y - 8);
+  ctx.restore();
+}
+
+/**
  * Loop utama: deteksi hidung, deteksi volume dan nada, update state, gambar, tampilkan FPS.
  * @param {number} now
  */
@@ -109,7 +152,10 @@ function loop(now) {
   updateGame(game, dt, { nose, shoot, bomb });
   drawGame(ctx, game);
   if (running) drawPreview();
-  if (lastAudio) drawMicMeter(lastAudio, now);
+  if (lastAudio) {
+    drawMicMeter(lastAudio, now);
+    drawBombCooldown(lastAudio, now);
+  }
   fpsEl.textContent = `FPS: ${fpsMeter.tick().toFixed(0)}`;
   if (recorder?.recording) recBtn.textContent = `■ Berhenti ${formatTime(recorder.elapsedSec)}`;
   requestAnimationFrame(loop);

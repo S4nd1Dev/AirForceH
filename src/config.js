@@ -40,7 +40,7 @@ export const CONFIG = {
     voicedMarginDb: 8, // level harus segini di atas noise floor agar dianggap bersuara
     minDb: -45, // batas minimum absolut level suara untuk analisis nada
     confirmFrames: 3, // nada tinggi harus bertahan sekian frame berturut-turut
-    cooldownMs: 1500, // jeda minimum antar bom
+    cooldownMs: 8000, // jeda minimum antar bom (bom membersihkan layar, jadi harus terasa langka)
   },
   bomb: { duration: 0.7, maxRadius: 0.55, color: "#ff9d2e" }, // duration detik; maxRadius relatif lebar layar
   bullet: { speed: 1.4, radius: 4, color: "#ffe066" }, // speed dalam layar/detik (ternormalisasi)

@@ -17,6 +17,7 @@ import { CONFIG } from "./config.js";
  * 2. Nada hanya dihitung saat suara cukup keras (voiced) dan autokorelasinya jernih.
  * 3. Bom terpicu bila nada >= highHz bertahan confirmFrames frame berturut-turut, lalu
  *    nada harus turun dulu (hysteresis) dan ada cooldown sebelum bisa memicu lagi.
+ *    Sisa cooldown dikirim ke luar lewat update() agar bisa ditampilkan di layar.
  */
 
 /**
@@ -79,7 +80,7 @@ function toDb(rms) {
  * Harus dipanggil setelah gestur pengguna (AudioContext butuh interaksi untuk aktif).
  * @param {MediaStream} stream stream yang berisi track audio
  * @param {{onPew?: Function, onBomb?: Function}} handlers callback saat tembakan / bom terdeteksi
- * @returns {{update: (now:number) => {level:number, floor:number, threshold:number, fired:boolean, pitchHz:number, bombFired:boolean}, stop: () => void}}
+ * @returns {{update: (now:number) => {level:number, floor:number, threshold:number, fired:boolean, pitchHz:number, bombFired:boolean, bombCooldownMs:number, bombCooldownLeftMs:number}, stop: () => void}}
  */
 export function startAudioTriggers(stream, handlers = {}) {
   if (stream.getAudioTracks().length === 0) {
@@ -162,7 +163,18 @@ export function startAudioTriggers(stream, handlers = {}) {
       handlers.onBomb?.(pitchHz);
     }
 
-    return { level, floor, threshold, fired, pitchHz, bombFired };
+    // Sisa cooldown bom (0 = siap) dikirim keluar agar bisa ditampilkan di layar.
+    const bombCooldownLeftMs = Math.max(0, pcfg.cooldownMs - (now - lastBomb));
+    return {
+      level,
+      floor,
+      threshold,
+      fired,
+      pitchHz,
+      bombFired,
+      bombCooldownMs: pcfg.cooldownMs,
+      bombCooldownLeftMs,
+    };
   }
 
   function stop() {
