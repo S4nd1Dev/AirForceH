@@ -1,7 +1,7 @@
 import { CONFIG } from "./config.js";
 
 /**
-- Memperkirakan frekuensi dasar (Hz) dengan autokorelasi ternormalisasi (NSDF).
+- Memperkirakan frekuensi dasar (Hz) suara manusia dengan autokorelasi ternormalisasi (NSDF).
 - @param {Float32Array} buf waveform time-domain
 - @param {number} sampleRate
 - @param {{window:number, minHz:number, maxHz:number}} cfg
@@ -47,6 +47,37 @@ function toDb(rms) {
   return rms > 0 ? Math.max(-100, 20 * Math.log10(rms)) : -100;
 }
 
+/**
+- Menganalisis ciri spektrum vokal untuk membedakan lafal "piw" (/i/+/w/) vs "boom" (/u/+/m/).
+- - "piw" memiliki lembah di 500-1050 Hz dan puncak forman F2 di 1500-3400 Hz (brightnessDb tinggi).
+- - "boom" memiliki energi pekat di 80-650 Hz (bassRatio tinggi) dan minim energi di atas 1200 Hz.
+ */
+function analyzePhoneticFeatures(freqDb, sampleRate, fftSize) {
+  const binHz = sampleRate / fftSize;
+  const bandPower = (hzStart, hzEnd) => {
+    const i0 = Math.max(1, Math.floor(hzStart / binHz));
+    const i1 = Math.min(freqDb.length - 1, Math.ceil(hzEnd / binHz));
+    let sum = 0;
+    for (let i = i0; i <= i1; i++) {
+      const db = freqDb[i];
+      if (Number.isFinite(db) && db > -100) sum += Math.pow(10, db / 10);
+    }
+    return sum;
+  };
+
+  const lowPower = bandPower(80, 650); // f0 + F1 + dengung nasal "m" pada "boom"
+  const midPower = bandPower(500, 1050); // area vokal terbuka ("a"/"o")
+  const upperPower = bandPower(900, 3500); // energi menengah-atas
+  const highPower = bandPower(1500, 3400); // forman F2 vokal "i" pada "piw"
+
+  const totalLowUpper = lowPower + upperPower;
+  const bassRatio = totalLowUpper > 0 ? lowPower / totalLowUpper : 0;
+  const brightnessDb =
+    highPower > 0 && midPower > 0 ? 10 * Math.log10(highPower / midPower) : -40;
+
+  return { bassRatio, brightnessDb };
+}
+
 export function createAudioContext() {
   const Ctor = window.AudioContext ?? window.webkitAudioContext;
   const ctx = new Ctor();
@@ -55,9 +86,10 @@ export function createAudioContext() {
 }
 
 /**
-- Analisis suara dengan batas TETAP (statis):
-- - Nada rendah (pewMinHz <= Hz < boomMinHz) -> Tembak ("piw")
-- - Nada tinggi (Hz >= boomMinHz) -> Bom ("BOOM")
+- Analisis suara dengan 3 zona warna tetap:
+- - Zona Biru: diam (< pewMinDb)
+- - Zona Kuning: suara manusia biasa (>= pewMinDb) + lafal "piw" -> Tembak peluru
+- - Zona Merah: suara lebih keras (>= boomMinDb) + lafal "boom" -> Ledakkan Bom
  */
 export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudioContext()) {
   if (stream.getAudioTracks().length === 0) {
@@ -65,42 +97,42 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
   }
 
   const cfg = CONFIG.shoot;
+  const bcfg = CONFIG.bombTrigger;
   const pcfg = CONFIG.pitch;
 
   const source = audioCtx.createMediaStreamSource(stream);
   const analyser = audioCtx.createAnalyser();
   analyser.fftSize = cfg.fftSize;
-  analyser.smoothingTimeConstant = 0;
+  analyser.smoothingTimeConstant = 0.15;
   source.connect(analyser);
   if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
 
-  const pitchAnalyser = audioCtx.createAnalyser();
-  pitchAnalyser.fftSize = pcfg.fftSize;
-  pitchAnalyser.smoothingTimeConstant = 0;
-  source.connect(pitchAnalyser);
-  const pitchBuffer = new Float32Array(pitchAnalyser.fftSize);
   const buffer = new Float32Array(analyser.fftSize);
+  const freqBuffer = new Float32Array(analyser.frequencyBinCount);
 
   let armed = true;
   let lastFire = -Infinity;
   let shotPeak = -100;
 
-  let highCount = 0;
+  let boomCount = 0;
   let bombArmed = true;
   let lastBomb = -Infinity;
 
   function setVoicePreset(preset) {
     if (!preset) return;
-    cfg.pewMinHz = preset.pewMinHz;
-    pcfg.highHz = preset.boomMinHz;
-    highCount = 0;
+    cfg.minDb = preset.pewMinDb;
+    bcfg.minDb = preset.boomMinDb;
+    bcfg.minBassRatio = preset.boomBassRatio;
+    pcfg.minHz = preset.minPitchHz;
+    pcfg.maxHz = preset.maxPitchHz;
+    boomCount = 0;
     bombArmed = true;
   }
 
-  function adjustBombHz(deltaHz) {
-    const minAllowed = cfg.pewMinHz + 10;
-    pcfg.highHz = Math.min(500, Math.max(minAllowed, pcfg.highHz + deltaHz));
-    highCount = 0;
+  function adjustBombDb(deltaDb) {
+    const minAllowed = cfg.minDb + 6;
+    bcfg.minDb = Math.min(-4, Math.max(minAllowed, bcfg.minDb + deltaDb));
+    boomCount = 0;
     bombArmed = true;
   }
 
@@ -110,76 +142,104 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     }
 
     analyser.getFloatTimeDomainData(buffer);
+    analyser.getFloatFrequencyData(freqBuffer);
+
     let sum = 0;
     for (let i = 0; i < buffer.length; i++) sum += buffer[i] * buffer[i];
     const level = toDb(Math.sqrt(sum / buffer.length));
 
-    const voiced = level >= cfg.minDb;
-    let pitchHz = 0;
+    const inYellowZone = level >= cfg.minDb;
+    const inRedZone = level >= bcfg.minDb;
 
-    if (voiced) {
-      pitchAnalyser.getFloatTimeDomainData(pitchBuffer);
-      const p = detectPitch(pitchBuffer, audioCtx.sampleRate, pcfg);
-      if (p.clarity >= pcfg.minClarity) {
+    let pitchHz = 0;
+    let isHumanVoice = false;
+    let bassRatio = 0;
+    let brightnessDb = -40;
+
+    if (inYellowZone) {
+      const p = detectPitch(buffer, audioCtx.sampleRate, pcfg);
+      if (p.clarity >= pcfg.minClarity && p.hz >= pcfg.minHz && p.hz <= pcfg.maxHz) {
         pitchHz = p.hz;
+        isHumanVoice = true;
       }
+      const feat = analyzePhoneticFeatures(freqBuffer, audioCtx.sampleRate, cfg.fftSize);
+      bassRatio = feat.bassRatio;
+      brightnessDb = feat.brightnessDb;
     }
 
-    // 1. Cek BOM: nada tinggi (>= highHz, misal >= 165 Hz untuk cowo)
-    const isHighPitch = voiced && pitchHz >= pcfg.highHz;
-    let bombFired = false;
+    // 1. Deteksi lafal "BOOM" (Zona Merah: lebih keras dari "piw" + vokal bulat /u/+/m/)
+    const isBoomPhoneme =
+      inRedZone &&
+      isHumanVoice &&
+      bassRatio >= bcfg.minBassRatio &&
+      brightnessDb <= bcfg.maxBrightnessDb;
 
-    if (isHighPitch) {
-      highCount++;
+    let bombFired = false;
+    if (isBoomPhoneme) {
+      boomCount++;
     } else {
-      highCount = 0;
-      if (!voiced || pitchHz < pcfg.highHz - 10) {
+      boomCount = Math.max(0, boomCount - 1);
+      if (level < bcfg.minDb - bcfg.releaseDb) {
         bombArmed = true;
       }
     }
 
-    if (bombArmed && highCount >= pcfg.confirmFrames && now - lastBomb >= pcfg.cooldownMs) {
+    const bombReady = now - lastBomb >= bcfg.cooldownMs;
+    if (bombReady && bombArmed && boomCount >= bcfg.confirmFrames) {
       bombArmed = false;
       lastBomb = now;
-      highCount = 0;
+      boomCount = 0;
       bombFired = true;
-      handlers.onBomb?.(pitchHz);
+      handlers.onBomb?.(level);
     }
 
-    // 2. Cek TEMBAK ("piw"): nada rendah (pewMinHz <= pitchHz < highHz, misal 95 - 164 Hz)
-    const isLowPitch = voiced && pitchHz >= cfg.pewMinHz && pitchHz < pcfg.highHz;
+    // 2. Deteksi lafal "PIW" (Zona Kuning: suara manusia biasa + ciri forman vokal "i")
+    const isPiwPhoneme =
+      inYellowZone &&
+      isHumanVoice &&
+      brightnessDb >= cfg.minPiwBrightnessDb;
 
-    if (!isLowPitch) {
+    if (!inYellowZone) {
       armed = true;
       shotPeak = level;
     } else if (!armed) {
       if (level > shotPeak) shotPeak = level;
+      // Begitu volume turun sedikit di sela ucapan "piw" ke "piw", siap menembak peluru berikutnya
       if (shotPeak - level >= cfg.peakDropDb) {
         armed = true;
         shotPeak = level;
       }
     }
 
+    const suppressPewForBoom = bombFired || isBoomPhoneme;
     let fired = false;
-    if (!bombFired && isLowPitch && armed && now - lastFire >= cfg.cooldownMs) {
+    if (!suppressPewForBoom && isPiwPhoneme && armed && now - lastFire >= cfg.cooldownMs) {
       armed = false;
       lastFire = now;
       shotPeak = level;
       fired = true;
-      handlers.onPew?.(pitchHz);
+      handlers.onPew?.(level);
     }
 
-    const bombCooldownLeftMs = Math.max(0, pcfg.cooldownMs - (now - lastBomb));
+    let detectedSyllable = "diam";
+    if (bombFired || isBoomPhoneme) detectedSyllable = "BOOM!";
+    else if (isPiwPhoneme) detectedSyllable = "piw";
+    else if (inYellowZone) detectedSyllable = "suara lain";
+
+    const bombCooldownLeftMs = Math.max(0, bcfg.cooldownMs - (now - lastBomb));
     return {
       level,
-      voiced,
-      minDb: cfg.minDb,
-      pewMinHz: cfg.pewMinHz,
-      boomMinHz: pcfg.highHz,
+      pewMinDb: cfg.minDb,
+      boomMinDb: bcfg.minDb,
+      inYellowZone,
+      inRedZone,
+      isPiwPhoneme,
+      isBoomPhoneme,
+      detectedSyllable,
       fired,
       pitchHz,
       bombFired,
-      bombCooldownMs: pcfg.cooldownMs,
+      bombCooldownMs: bcfg.cooldownMs,
       bombCooldownLeftMs,
     };
   }
@@ -189,5 +249,5 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     audioCtx.close().catch(() => {});
   }
 
-  return { update, setVoicePreset, adjustBombHz, stop };
+  return { update, setVoicePreset, adjustBombDb, stop };
 }
