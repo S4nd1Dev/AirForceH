@@ -1,189 +1,83 @@
-import { CONFIG } from "./config.js";
-
 /**
-- Memperkirakan frekuensi dasar (Hz) dengan autokorelasi ternormalisasi (NSDF).
-- Memilih puncak pertama yang mendekati puncak tertinggi untuk menghindari kesalahan oktaf.
-- @param {Float32Array} buf waveform time-domain
-- @param {number} sampleRate
-- @param {{window:number, minHz:number, maxHz:number}} cfg
-- @returns {{hz:number, clarity:number}} hz = 0 jika tidak ada nada
+- Konfigurasi terpusat. Semua angka "ajaib" ditaruh di sini agar mudah di-tuning.
  */
-export function detectPitch(buf, sampleRate, cfg) {
-  const minLag = Math.max(2, Math.floor(sampleRate / cfg.maxHz));
-  const maxLag = Math.min(buf.length - cfg.window - 1, Math.ceil(sampleRate / cfg.minHz));
-  const n = cfg.window;
-  if (maxLag <= minLag) return { hz: 0, clarity: 0 };
+export const CONFIG = {
+  canvas: { width: 960, height: 540 },
+  camera: { width: 640, height: 480, facingMode: "user" },
+  // Audio mentah (tanpa pemrosesan browser) agar lonjakan volume "pew"/"duar" tidak diredam.
+  audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  target: { fps: 15 },
+  landmark: {
+    // Versi WASM harus sama dengan versi @mediapipe/tasks-vision di package.json.
+    wasmPath: "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm",
+    modelPath:
+      "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+    noseIndex: 1, // indeks landmark ujung hidung pada face mesh MediaPipe
+    smoothing: 0.5, // alpha EMA: 0 = sangat halus tapi lambat, 1 = tanpa smoothing
+    // Area gerak hidung (koordinat kamera ternormalisasi) yang dipetakan ke seluruh layar.
+    // Dipersempit supaya pemain tidak perlu menggeser kepala sampai ke tepi frame kamera.
+    range: { xMin: 0.3, xMax: 0.7, yMin: 0.3, yMax: 0.7 },
+  },
+  // Deteksi tembakan dari lonjakan volume mikrofon (lihat audio_fx.js).
+  shoot: {
+    fftSize: 1024, // jumlah sampel per analisis (~21 ms pada 48 kHz)
+    initialFloorDb: -60, // perkiraan awal kebisingan latar
+    floorAdapt: 0.02, // kecepatan adaptasi noise floor (EMA) saat suasana tenang
+    marginDb: 18, // seberapa keras di atas noise floor agar dianggap tembakan
+    minDb: -38, // batas minimum absolut, mencegah tembakan di ruangan yang sangat sunyi
+    releaseDb: 6, // hysteresis: level harus turun sejauh ini di bawah ambang sebelum bisa menembak lagi
+    cooldownMs: 150, // jeda minimum antar tembakan
+  },
+  // Preset batas frekuensi bom berdasarkan karakter suara.
+  voiceModes: {
+    male: { label: "Cowo", highHz: 210 },
+    female: { label: "Cewe", highHz: 330 },
+  },
+  defaultVoiceMode: "male",
+  // Deteksi bom dari nada tinggi (lihat audio_fx.js). Autokorelasi pada waveform.
+  pitch: {
+    fftSize: 2048, // jendela analisis nada (~43 ms pada 48 kHz)
+    window: 1024, // jumlah sampel yang dipakai untuk autokorelasi
+    minHz: 80, // batas bawah pencarian nada
+    maxHz: 1200, // batas atas pencarian nada
+    highHz: 210, // otomatis mengikuti preset voiceModes saat mode dipilih
+    rearmRatio: 0.85, // nada harus turun di bawah highHz * rasio ini sebelum bisa memicu lagi
+    minClarity: 0.65, // diturunkan dari 0.8 agar vokal "duarr"/"iiih" yang agak serak tetap terbaca
+    voicedMarginDb: 8, // level harus segini di atas noise floor agar dianggap bersuara
+    minDb: -45, // batas minimum absolut level suara untuk analisis nada
+    confirmFrames: 2, // cukup 2 frame berturut-turut agar teriakan singkat langsung meledak
+    cooldownMs: 8000, // jeda minimum antar bom (bom membersihkan layar, jadi harus terasa langka)
+  },
+  bomb: { duration: 0.7, maxRadius: 0.55, color: "#ff9d2e" }, // duration detik; maxRadius relatif lebar layar
+  bullet: { speed: 1.4, radius: 4, color: "#ffe066" }, // speed dalam layar/detik (ternormalisasi)
 
-  const nsdf = new Float32Array(maxLag + 2);
-  let best = 0;
-  for (let lag = minLag; lag <= maxLag + 1 && lag + n <= buf.length; lag++) {
-    let acf = 0;
-    let m = 0;
-    for (let i = 0; i < n; i++) {
-      const a = buf[i];
-      const b = buf[i + lag];
-      acf += a * b;
-      m += a * a + b * b;
-    }
-    const v = m > 0 ? (2 * acf) / m : 0;
-    nsdf[lag] = v;
-    if (v > best) best = v;
-  }
-  if (best <= 0) return { hz: 0, clarity: 0 };
-
-  // Puncak lokal pertama yang >= 0.9 * puncak tertinggi.
-  for (let lag = minLag + 1; lag <= maxLag; lag++) {
-    const v = nsdf[lag];
-    if (v >= 0.9 * best && v >= nsdf[lag - 1] && v >= nsdf[lag + 1]) {
-      // Interpolasi parabola untuk presisi sub-sampel.
-      const a = nsdf[lag - 1];
-      const c = nsdf[lag + 1];
-      const denom = a - 2 * v + c;
-      const shift = denom !== 0 ? (0.5 * (a - c)) / denom : 0;
-      return { hz: sampleRate / (lag + shift), clarity: v };
-    }
-  }
-  return { hz: 0, clarity: 0 };
-}
-
-/**
-- Mengubah amplitudo RMS (0..1) ke desibel full scale.
-- @param {number} rms
-- @returns {number} dBFS, dibatasi minimum -100
- */
-function toDb(rms) {
-  return rms > 0 ? Math.max(-100, 20 * Math.log10(rms)) : -100;
-}
-
-/**
-- Membuat AudioContext dan langsung meng-aktifkannya (resume).
-- Di iOS Safari, ini HARUS dipanggil secara sinkron di dalam handler klik/sentuh
-- (sebelum await apa pun), kalau tidak konteks tetap "suspended" dan audio tidak pernah berjalan.
-- @returns {AudioContext}
- */
-export function createAudioContext() {
-  const Ctor = window.AudioContext ?? window.webkitAudioContext;
-  const ctx = new Ctor();
-  if (ctx.state === "suspended") ctx.resume().catch(() => {});
-  return ctx;
-}
-
-/**
-- Memulai analisis audio dari stream mikrofon.
-- @param {MediaStream} stream stream yang berisi track audio
-- @param {{onPew?: Function, onBomb?: Function}} [handlers] callback saat tembakan / bom terdeteksi
-- @param {AudioContext} [audioCtx] konteks audio yang sudah dibuat dari gestur pengguna
-- @returns {{update: Function, setHighHz: (hz:number) => void, stop: () => void}}
- */
-export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudioContext()) {
-  if (stream.getAudioTracks().length === 0) {
-    throw new Error("Stream tidak memiliki track mikrofon.");
-  }
-
-  const cfg = CONFIG.shoot;
-  const source = audioCtx.createMediaStreamSource(stream);
-  const analyser = audioCtx.createAnalyser();
-  analyser.fftSize = cfg.fftSize;
-  analyser.smoothingTimeConstant = 0;
-  source.connect(analyser);
-  if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
-
-  const pcfg = CONFIG.pitch;
-  const pitchAnalyser = audioCtx.createAnalyser();
-  pitchAnalyser.fftSize = pcfg.fftSize;
-  pitchAnalyser.smoothingTimeConstant = 0;
-  source.connect(pitchAnalyser);
-  const pitchBuffer = new Float32Array(pitchAnalyser.fftSize);
-  let highCount = 0;
-  let bombArmed = true;
-  let lastBomb = -Infinity;
-  let pitchHz = 0;
-
-  const buffer = new Float32Array(analyser.fftSize);
-  let floor = cfg.initialFloorDb;
-  let armed = true;
-  let lastFire = -Infinity;
-
-  /**
-- Mengubah ambang frekuensi bom secara langsung (dipakai saat ganti mode Cowo/Cewe).
-- @param {number} hz
-   */
-  function setHighHz(hz) {
-    pcfg.highHz = hz;
-    highCount = 0;
-    bombArmed = true;
-  }
-
-  /**
-- Analisis satu frame. Panggil dari game loop.
-- @param {number} now timestamp ms (performance.now / rAF)
-   */
-  function update(now) {
-    analyser.getFloatTimeDomainData(buffer);
-    let sum = 0;
-    for (let i = 0; i < buffer.length; i++) sum += buffer[i] * buffer[i];
-    const level = toDb(Math.sqrt(sum / buffer.length));
-
-    const threshold = Math.max(floor + cfg.marginDb, cfg.minDb);
-    const release = threshold - cfg.releaseDb;
-
-    // Perbarui noise floor hanya saat tidak ada suara keras.
-    if (level < release) {
-      floor += (level - floor) * cfg.floorAdapt;
-      armed = true;
-    }
-
-    let fired = false;
-    if (armed && level >= threshold && now - lastFire >= cfg.cooldownMs) {
-      armed = false;
-      lastFire = now;
-      fired = true;
-      handlers.onPew?.(level);
-    }
-
-    // --- Deteksi nada tinggi -> bom ---
-    const voiced = level >= Math.max(floor + pcfg.voicedMarginDb, pcfg.minDb);
-    pitchHz = 0;
-    if (voiced) {
-      pitchAnalyser.getFloatTimeDomainData(pitchBuffer);
-      const p = detectPitch(pitchBuffer, audioCtx.sampleRate, pcfg);
-      if (p.clarity >= pcfg.minClarity) pitchHz = p.hz;
-    }
-
-    let bombFired = false;
-    if (pitchHz >= pcfg.highHz) {
-      highCount++;
-    } else {
-      // Turunkan bertahap agar 1 frame gangguan konsonan ("R" pada "duarr") tidak langsung membatalkan.
-      highCount = Math.max(0, highCount - 1);
-      if (pitchHz < pcfg.highHz * pcfg.rearmRatio) bombArmed = true;
-    }
-
-    if (bombArmed && highCount >= pcfg.confirmFrames && now - lastBomb >= pcfg.cooldownMs) {
-      bombArmed = false;
-      lastBomb = now;
-      highCount = 0;
-      bombFired = true;
-      handlers.onBomb?.(pitchHz);
-    }
-
-    const bombCooldownLeftMs = Math.max(0, pcfg.cooldownMs - (now - lastBomb));
-    return {
-      level,
-      floor,
-      threshold,
-      fired,
-      pitchHz,
-      bombFired,
-      bombCooldownMs: pcfg.cooldownMs,
-      bombCooldownLeftMs,
-    };
-  }
-
-  function stop() {
-    source.disconnect();
-    audioCtx.close().catch(() => {});
-  }
-
-  return { update, setHighHz, stop };
-}
+  // Musuh: parameter kemunculan dan kecepatan umum. Definisi tiap jenis musuh ada di enemies.js.
+  // Semua jarak/kecepatan dalam satuan tinggi layar (ternormalisasi), kecepatan per detik.
+  enemy: {
+    firstSpawnDelay: 1.0, // jeda sebelum musuh pertama (detik)
+    startInterval: 1.4, // jarak antar kemunculan di awal permainan (detik)
+    minInterval: 0.6, // jarak antar kemunculan paling cepat (saat kesulitan maksimum)
+    rampSeconds: 90, // waktu sampai kesulitan mencapai maksimum
+    speedStart: 0.14, // kecepatan turun di awal
+    speedEnd: 0.28, // kecepatan turun saat kesulitan maksimum
+    swayAmp: 0.04, // simpangan goyang kiri-kanan (relatif lebar layar)
+    swayFreq: 1.6, // kecepatan goyangan (rad/detik)
+  },
+  // Skor: kombo naik tiap musuh dikalahkan; musuh yang lolos memotong skor dan mereset kombo.
+  scoring: {
+    comboStep: 5, // setiap sekian kill berturut-turut, pengali naik 1
+    comboMaxMult: 4, // pengali skor maksimum
+    escapePenaltyRatio: 0.5, // skor yang dipotong = poin musuh x rasio ini (tidak sampai di bawah 0)
+  },
+  player: {
+    lives: 5,
+    hitRadius: 0.03, // radius tabrakan pesawat (satuan tinggi layar), sengaja lebih kecil dari gambarnya
+    invulnerableSec: 1.5, // kedap setelah terkena musuh
+    restartDelaySec: 1.2, // jeda sebelum game over bisa di-restart dengan suara
+  },
+  // Perekaman video bersuara (lihat recorder.js).
+  record: {
+    fps: 30, // frame rate rekaman dari canvas
+    videoBitsPerSecond: 4_000_000, // ~4 Mbps, cukup tajam untuk 960x540
+  },
+};
