@@ -1,32 +1,12 @@
 import { CONFIG } from "./config.js";
 
 /**
- * Modul audio: pemicu tembakan berdasarkan lonjakan volume mikrofon.
- *
- * Cara kerja (Web Audio API / AnalyserNode):
- * 1. Ambil sampel waveform tiap frame, hitung RMS lalu ubah ke dBFS.
- * 2. Lacak "noise floor" (kebisingan latar) dengan EMA, tetapi hanya saat suasana tenang,
- *    sehingga suara tembakan tidak ikut menaikkan noise floor.
- * 3. Tembakan dipicu saat level naik melewati (noise floor + margin) DAN di atas batas minimum
- *    absolut. Pemicu hanya terjadi pada tepi naik (onset), lalu harus turun di bawah ambang
- *    release (hysteresis) sebelum bisa memicu lagi, ditambah cooldown agar satu "pew"
- *    tidak menghasilkan banyak tembakan.
- *
- * Bom ("duar") dipicu oleh NADA TINGGI yang ditahan, bukan kata "duar":
- * 1. Analyser kedua (fftSize lebih besar) menghitung frekuensi dasar lewat autokorelasi ternormalisasi.
- * 2. Nada hanya dihitung saat suara cukup keras (voiced) dan autokorelasinya jernih.
- * 3. Bom terpicu bila nada >= highHz bertahan confirmFrames frame berturut-turut, lalu
- *    nada harus turun dulu (hysteresis) dan ada cooldown sebelum bisa memicu lagi.
- *    Sisa cooldown dikirim ke luar lewat update() agar bisa ditampilkan di layar.
- */
-
-/**
- * Memperkirakan frekuensi dasar (Hz) dengan autokorelasi ternormalisasi (NSDF).
- * Memilih puncak pertama yang mendekati puncak tertinggi untuk menghindari kesalahan oktaf.
- * @param {Float32Array} buf waveform time-domain
- * @param {number} sampleRate
- * @param {{window:number, minHz:number, maxHz:number}} cfg
- * @returns {{hz:number, clarity:number}} hz = 0 jika tidak ada nada
+- Memperkirakan frekuensi dasar (Hz) dengan autokorelasi ternormalisasi (NSDF).
+- Memilih puncak pertama yang mendekati puncak tertinggi untuk menghindari kesalahan oktaf.
+- @param {Float32Array} buf waveform time-domain
+- @param {number} sampleRate
+- @param {{window:number, minHz:number, maxHz:number}} cfg
+- @returns {{hz:number, clarity:number}} hz = 0 jika tidak ada nada
  */
 export function detectPitch(buf, sampleRate, cfg) {
   const minLag = Math.max(2, Math.floor(sampleRate / cfg.maxHz));
@@ -67,19 +47,19 @@ export function detectPitch(buf, sampleRate, cfg) {
 }
 
 /**
- * Mengubah amplitudo RMS (0..1) ke desibel full scale.
- * @param {number} rms
- * @returns {number} dBFS, dibatasi minimum -100
+- Mengubah amplitudo RMS (0..1) ke desibel full scale.
+- @param {number} rms
+- @returns {number} dBFS, dibatasi minimum -100
  */
 function toDb(rms) {
   return rms > 0 ? Math.max(-100, 20 * Math.log10(rms)) : -100;
 }
 
 /**
- * Membuat AudioContext dan langsung meng-aktifkannya (resume).
- * Di iOS Safari, ini HARUS dipanggil secara sinkron di dalam handler klik/sentuh
- * (sebelum await apa pun), kalau tidak konteks tetap "suspended" dan audio tidak pernah berjalan.
- * @returns {AudioContext}
+- Membuat AudioContext dan langsung meng-aktifkannya (resume).
+- Di iOS Safari, ini HARUS dipanggil secara sinkron di dalam handler klik/sentuh
+- (sebelum await apa pun), kalau tidak konteks tetap "suspended" dan audio tidak pernah berjalan.
+- @returns {AudioContext}
  */
 export function createAudioContext() {
   const Ctor = window.AudioContext ?? window.webkitAudioContext;
@@ -89,12 +69,11 @@ export function createAudioContext() {
 }
 
 /**
- * Memulai analisis audio dari stream mikrofon.
- * @param {MediaStream} stream stream yang berisi track audio
- * @param {{onPew?: Function, onBomb?: Function}} [handlers] callback saat tembakan / bom terdeteksi
- * @param {AudioContext} [audioCtx] konteks audio yang sudah dibuat dari gestur pengguna
- *   (lihat createAudioContext). Jika tidak diberikan, dibuat di sini.
- * @returns {{update: (now:number) => {level:number, floor:number, threshold:number, fired:boolean, pitchHz:number, bombFired:boolean, bombCooldownMs:number, bombCooldownLeftMs:number}, stop: () => void}}
+- Memulai analisis audio dari stream mikrofon.
+- @param {MediaStream} stream stream yang berisi track audio
+- @param {{onPew?: Function, onBomb?: Function}} [handlers] callback saat tembakan / bom terdeteksi
+- @param {AudioContext} [audioCtx] konteks audio yang sudah dibuat dari gestur pengguna
+- @returns {{update: Function, setHighHz: (hz:number) => void, stop: () => void}}
  */
 export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudioContext()) {
   if (stream.getAudioTracks().length === 0) {
@@ -106,7 +85,7 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
   const analyser = audioCtx.createAnalyser();
   analyser.fftSize = cfg.fftSize;
   analyser.smoothingTimeConstant = 0;
-  source.connect(analyser); // tidak disambung ke destination agar tidak terjadi feedback
+  source.connect(analyser);
   if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
 
   const pcfg = CONFIG.pitch;
@@ -126,8 +105,18 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
   let lastFire = -Infinity;
 
   /**
-   * Analisis satu frame. Panggil dari game loop.
-   * @param {number} now timestamp ms (performance.now / rAF)
+- Mengubah ambang frekuensi bom secara langsung (dipakai saat ganti mode Cowo/Cewe).
+- @param {number} hz
+   */
+  function setHighHz(hz) {
+    pcfg.highHz = hz;
+    highCount = 0;
+    bombArmed = true;
+  }
+
+  /**
+- Analisis satu frame. Panggil dari game loop.
+- @param {number} now timestamp ms (performance.now / rAF)
    */
   function update(now) {
     analyser.getFloatTimeDomainData(buffer);
@@ -165,9 +154,11 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     if (pitchHz >= pcfg.highHz) {
       highCount++;
     } else {
-      highCount = 0;
+      // Turunkan bertahap agar 1 frame gangguan konsonan ("R" pada "duarr") tidak langsung membatalkan.
+      highCount = Math.max(0, highCount - 1);
       if (pitchHz < pcfg.highHz * pcfg.rearmRatio) bombArmed = true;
     }
+
     if (bombArmed && highCount >= pcfg.confirmFrames && now - lastBomb >= pcfg.cooldownMs) {
       bombArmed = false;
       lastBomb = now;
@@ -176,7 +167,6 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
       handlers.onBomb?.(pitchHz);
     }
 
-    // Sisa cooldown bom (0 = siap) dikirim keluar agar bisa ditampilkan di layar.
     const bombCooldownLeftMs = Math.max(0, pcfg.cooldownMs - (now - lastBomb));
     return {
       level,
@@ -195,5 +185,5 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     audioCtx.close().catch(() => {});
   }
 
-  return { update, stop };
+  return { update, setHighHz, stop };
 }
