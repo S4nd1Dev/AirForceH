@@ -31,11 +31,9 @@ export function detectPitch(buf, sampleRate, cfg) {
   }
   if (best <= 0) return { hz: 0, clarity: 0 };
 
-  // Puncak lokal pertama yang >= 0.9 * puncak tertinggi.
   for (let lag = minLag + 1; lag <= maxLag; lag++) {
     const v = nsdf[lag];
     if (v >= 0.9 * best && v >= nsdf[lag - 1] && v >= nsdf[lag + 1]) {
-      // Interpolasi parabola untuk presisi sub-sampel.
       const a = nsdf[lag - 1];
       const c = nsdf[lag + 1];
       const denom = a - 2 * v + c;
@@ -56,9 +54,7 @@ function toDb(rms) {
 }
 
 /**
-- Membuat AudioContext dan langsung meng-aktifkannya (resume).
-- Di iOS Safari, ini HARUS dipanggil secara sinkron di dalam handler klik/sentuh
-- (sebelum await apa pun), kalau tidak konteks tetap "suspended" dan audio tidak pernah berjalan.
+- Membuat AudioContext dan langsung mengaktifkannya (resume).
 - @returns {AudioContext}
  */
 export function createAudioContext() {
@@ -119,17 +115,29 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
 - @param {number} now timestamp ms (performance.now / rAF)
    */
   function update(now) {
+    // Pastikan AudioContext tidak ter-suspend setelah transisi fullscreen / izin perangkat
+    if (audioCtx.state === "suspended") {
+      audioCtx.resume().catch(() => {});
+    }
+
     analyser.getFloatTimeDomainData(buffer);
     let sum = 0;
     for (let i = 0; i < buffer.length; i++) sum += buffer[i] * buffer[i];
     const level = toDb(Math.sqrt(sum / buffer.length));
 
+    // Jika noise floor sempat naik tapi ruangan kembali sunyi, turunkan cepat
+    if (level < floor) {
+      floor += (level - floor) * 0.15;
+    }
+
     const threshold = Math.max(floor + cfg.marginDb, cfg.minDb);
     const release = threshold - cfg.releaseDb;
 
-    // Perbarui noise floor hanya saat tidak ada suara keras.
     if (level < release) {
       floor += (level - floor) * cfg.floorAdapt;
+      armed = true;
+    } else if (!armed && now - lastFire >= cfg.cooldownMs * 2.5) {
+      // Safety net agar tembakan tidak pernah macet walau suara latar agak berisik
       armed = true;
     }
 
@@ -154,7 +162,6 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     if (pitchHz >= pcfg.highHz) {
       highCount++;
     } else {
-      // Turunkan bertahap agar 1 frame gangguan konsonan ("R" pada "duarr") tidak langsung membatalkan.
       highCount = Math.max(0, highCount - 1);
       if (pitchHz < pcfg.highHz * pcfg.rearmRatio) bombArmed = true;
     }
