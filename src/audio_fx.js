@@ -99,6 +99,7 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
   let floor = cfg.initialFloorDb;
   let armed = true;
   let lastFire = -Infinity;
+  let shotPeak = -100;
 
   /**
 - Mengubah ambang frekuensi bom secara langsung (dipakai saat ganti mode Cowo/Cewe).
@@ -115,7 +116,6 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
 - @param {number} now timestamp ms (performance.now / rAF)
    */
   function update(now) {
-    // Pastikan AudioContext tidak ter-suspend setelah transisi fullscreen / izin perangkat
     if (audioCtx.state === "suspended") {
       audioCtx.resume().catch(() => {});
     }
@@ -125,31 +125,34 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     for (let i = 0; i < buffer.length; i++) sum += buffer[i] * buffer[i];
     const level = toDb(Math.sqrt(sum / buffer.length));
 
-    // Jika noise floor sempat naik tapi ruangan kembali sunyi, turunkan cepat
     if (level < floor) {
-      floor += (level - floor) * 0.15;
+      floor += (level - floor) * 0.2;
     }
 
     const threshold = Math.max(floor + cfg.marginDb, cfg.minDb);
-    const release = threshold - cfg.releaseDb;
 
-    if (level < release) {
+    // Saat suasana di bawah ambang tembak, perbarui noise floor dan pastikan trigger siap.
+    if (level < threshold) {
       floor += (level - floor) * cfg.floorAdapt;
       armed = true;
-    } else if (!armed && now - lastFire >= cfg.cooldownMs * 2.5) {
-      // Safety net agar tembakan tidak pernah macet walau suara latar agak berisik
-      armed = true;
+    } else if (!armed) {
+      // Lacak puncak suara "piw" saat ini; begitu volume turun 6 dB di sela suku kata, langsung siap tembak lagi.
+      if (level > shotPeak) shotPeak = level;
+      if (shotPeak - level >= cfg.peakDropDb) {
+        armed = true;
+      }
     }
 
     let fired = false;
     if (armed && level >= threshold && now - lastFire >= cfg.cooldownMs) {
       armed = false;
       lastFire = now;
+      shotPeak = level;
       fired = true;
       handlers.onPew?.(level);
     }
 
-    // --- Deteksi nada tinggi -> bom ---
+    // --- Deteksi nada tinggi yang ditahan -> bom ---
     const voiced = level >= Math.max(floor + pcfg.voicedMarginDb, pcfg.minDb);
     pitchHz = 0;
     if (voiced) {
@@ -162,7 +165,7 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     if (pitchHz >= pcfg.highHz) {
       highCount++;
     } else {
-      highCount = Math.max(0, highCount - 1);
+      highCount = 0;
       if (pitchHz < pcfg.highHz * pcfg.rearmRatio) bombArmed = true;
     }
 
