@@ -15,32 +15,33 @@ export const CONFIG = {
     smoothing: 0.5,
     range: { xMin: 0.3, xMax: 0.7, yMin: 0.3, yMax: 0.7 },
   },
-  // Deteksi tembakan ("piw"): responsif untuk suara rendah/pelan cowo & bisa beruntun cepat.
+  // Deteksi tembakan ("piw"): responsif untuk suara pelan & bisa beruntun cepat.
   shoot: {
     fftSize: 1024,
     initialFloorDb: -60,
-    floorAdaptDown: 0.25, // cepat turun mengikuti keheningan ruangan
-    floorAdaptUp: 0.015, // pelan naik mengikuti noise ruangan tanpa ikut naik saat bersuara
+    floorAdaptDown: 0.25,
+    floorAdaptUp: 0.015,
     marginDb: 10, // cukup +10 dB di atas suara ruangan untuk menembak
     minDb: -50, // batas minimum absolut
     peakDropDb: 4.5, // turun 4.5 dB di sela kata "piw - piw" langsung siap tembak lagi
     cooldownMs: 95,
   },
-  // Preset batas teriak bom berdasarkan karakter suara.
+  // Preset batas bom berdasarkan karakter suara (volume keras + dominan frekuensi rendah/berat).
   voiceModes: {
-    male: { label: "Cowo", bombMarginDb: 26, bombMinDb: -22, highHz: 260 },
-    female: { label: "Cewe", bombMarginDb: 29, bombMinDb: -18, highHz: 360 },
+    male: { label: "Cowo", bombMarginDb: 30, bombMinDb: -15, minBassRatio: 0.62, highHz: 260 },
+    female: { label: "Cewe", bombMarginDb: 32, bombMinDb: -13, minBassRatio: 0.52, highHz: 360 },
   },
   defaultVoiceMode: "male",
-  // Deteksi bom: dipicu dari TERIAKAN KERAS ("BOOM!" / "DUARR!"), bukan ucapan "piw" biasa.
+  // Deteksi bom: harus KERAS sekaligus BERAT/NGE-BASS ("BOOM!" / "DUARR!"), sehingga "piww" tajam tidak akan memicu bom.
   bombTrigger: {
-    marginDb: 26, // lonjakan keras di atas noise ruangan (otomatis mengikuti voiceModes)
-    minDb: -22, // batas minimum teriakan bom (otomatis mengikuti voiceModes)
-    releaseDb: 6, // hysteresis setelah teriak bom
-    confirmFrames: 4, // harus bertahan ~65 ms agar "piw" pendek tidak memicu bom
+    marginDb: 30, // lonjakan keras di atas noise ruangan (mengikuti voiceModes)
+    minDb: -15, // batas minimum teriakan bom (mengikuti voiceModes)
+    minBassRatio: 0.62, // porsi energi frekuensi rendah (100-900 Hz) dibanding tinggi (1500-4500 Hz)
+    releaseDb: 6,
+    confirmFrames: 6, // harus ditahan ~100 ms agar letupan singkat tidak memicu bom
     cooldownMs: 8000,
   },
-  // Tetap dipertahankan untuk pembacaan frekuensi di HUD.
+  // Pembacaan frekuensi fundamental di HUD.
   pitch: {
     fftSize: 2048,
     window: 1024,
