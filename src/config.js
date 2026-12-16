@@ -1,10 +1,9 @@
 /**
-- Konfigurasi terpusat. Semua angka "ajaib" ditaruh di sini agar mudah di-tuning.
+- Konfigurasi terpusat. Batas deteksi suara dibuat TETAP (statis) agar konsisten.
  */
 export const CONFIG = {
   canvas: { width: 960, height: 540 },
   camera: { width: 640, height: 480, facingMode: "user" },
-  // Audio mentah tanpa pemrosesan browser agar lonjakan "piw" dan teriakan "BOOM" tidak terkompresi.
   audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
   target: { fps: 15 },
   landmark: {
@@ -15,42 +14,30 @@ export const CONFIG = {
     smoothing: 0.5,
     range: { xMin: 0.3, xMax: 0.7, yMin: 0.3, yMax: 0.7 },
   },
-  // Deteksi tembakan ("piw"): responsif untuk suara pelan & bisa beruntun cepat.
-  shoot: {
-    fftSize: 1024,
-    initialFloorDb: -60,
-    floorAdaptDown: 0.25,
-    floorAdaptUp: 0.015,
-    marginDb: 10, // cukup +10 dB di atas suara ruangan untuk menembak
-    minDb: -50, // batas minimum absolut
-    peakDropDb: 4.5, // turun 4.5 dB di sela kata "piw - piw" langsung siap tembak lagi
-    cooldownMs: 95,
-  },
-  // Preset batas bom berdasarkan karakter suara (volume keras + dominan frekuensi rendah/berat).
+  // Batas suara tetap (tidak berubah-ubah otomatis)
   voiceModes: {
-    male: { label: "Cowo", bombMarginDb: 30, bombMinDb: -15, minBassRatio: 0.62, highHz: 260 },
-    female: { label: "Cewe", bombMarginDb: 32, bombMinDb: -13, minBassRatio: 0.52, highHz: 360 },
+    male: { label: "Cowo", pewMinHz: 95, boomMinHz: 165 },
+    female: { label: "Cewe", pewMinHz: 150, boomMinHz: 260 },
   },
   defaultVoiceMode: "male",
-  // Deteksi bom: harus KERAS sekaligus BERAT/NGE-BASS ("BOOM!" / "DUARR!"), sehingga "piww" tajam tidak akan memicu bom.
-  bombTrigger: {
-    marginDb: 30, // lonjakan keras di atas noise ruangan (mengikuti voiceModes)
-    minDb: -15, // batas minimum teriakan bom (mengikuti voiceModes)
-    minBassRatio: 0.62, // porsi energi frekuensi rendah (100-900 Hz) dibanding tinggi (1500-4500 Hz)
-    releaseDb: 6,
-    confirmFrames: 6, // harus ditahan ~100 ms agar letupan singkat tidak memicu bom
-    cooldownMs: 8000,
+  // Deteksi tembakan ("piw"): nada rendah mulai dari pewMinHz (95 Hz untuk cowo)
+  shoot: {
+    fftSize: 1024,
+    minDb: -48, // batas volume minimum tetap agar suara pelan/rendah terbaca
+    pewMinHz: 95, // batas bawah nada tembak (tetap)
+    peakDropDb: 4, // turun 4 dB di sela ucapan "piw - piw" langsung siap tembak lagi
+    cooldownMs: 100,
   },
-  // Pembacaan frekuensi fundamental di HUD.
+  // Deteksi bom ("BOOM"): nada tinggi di atas boomMinHz (100+ Hz untuk cowo)
   pitch: {
     fftSize: 2048,
     window: 1024,
-    minHz: 80,
-    maxHz: 1200,
-    highHz: 260,
-    minClarity: 0.72,
-    voicedMarginDb: 8,
-    minDb: -50,
+    minHz: 75, // batas bawah pencarian pitch (di bawah 95 Hz agar 95 Hz terbaca akurat)
+    maxHz: 1000,
+    highHz: 165, // batas nada tinggi bom (tetap, mengikuti voiceModes)
+    minClarity: 0.62, // cukup responsif untuk ucapan singkat "piw" maupun "boom"
+    minDb: -48, // batas volume minimum tetap
+    confirmFrames: 2, // butuh 2 frame berturut-turut di nada tinggi agar tidak bocor
     cooldownMs: 8000,
   },
   bomb: { duration: 0.7, maxRadius: 0.55, color: "#ff9d2e" },
