@@ -1,5 +1,8 @@
 /**
-- Konfigurasi terpusat. Batas deteksi suara dibuat TETAP (statis) agar konsisten.
+- Konfigurasi terpusat.
+- - Zona Biru: diam (< pewMinDb)
+- - Zona Kuning: suara manusia biasa (>= pewMinDb) + lafal "piw" -> Tembak
+- - Zona Merah: suara keras (>= boomMinDb) + lafal "boom" -> Bom
  */
 export const CONFIG = {
   canvas: { width: 960, height: 540 },
@@ -14,33 +17,52 @@ export const CONFIG = {
     smoothing: 0.5,
     range: { xMin: 0.3, xMax: 0.7, yMin: 0.3, yMax: 0.7 },
   },
-  // Batas suara tetap (tidak berubah-ubah otomatis)
+  // Batas tetap Mode Cowo & Cewe (suara ngomong biasa di garis kuning, teriak "boom" di garis merah)
   voiceModes: {
-    male: { label: "Cowo", pewMinHz: 95, boomMinHz: 165 },
-    female: { label: "Cewe", pewMinHz: 150, boomMinHz: 260 },
+    male: {
+      label: "Cowo",
+      pewMinDb: -44,
+      boomMinDb: -25,
+      minPitchHz: 75,
+      maxPitchHz: 270,
+      boomBassRatio: 0.72,
+    },
+    female: {
+      label: "Cewe",
+      pewMinDb: -44,
+      boomMinDb: -22,
+      minPitchHz: 130,
+      maxPitchHz: 430,
+      boomBassRatio: 0.68,
+    },
   },
   defaultVoiceMode: "male",
-  // Deteksi tembakan ("piw"): nada rendah mulai dari pewMinHz (95 Hz untuk cowo)
+  // Deteksi tembakan ("piw"): suara ngomong biasa melewati garis kuning + lafal "piw"
   shoot: {
-    fftSize: 1024,
-    minDb: -48, // batas volume minimum tetap agar suara pelan/rendah terbaca
-    pewMinHz: 95, // batas bawah nada tembak (tetap)
-    peakDropDb: 4, // turun 4 dB di sela ucapan "piw - piw" langsung siap tembak lagi
-    cooldownMs: 100,
+    fftSize: 2048,
+    minDb: -44, // Garis Kuning (batas mulai zona suara manusia biasa)
+    minPiwBrightnessDb: -15, // ciri vokal "i" pada "piw" (energi 1500-3400 Hz vs 500-1050 Hz)
+    peakDropDb: 4.5, // penurunan volume di sela ucapan "piw - piw" untuk menembak berikutnya
+    cooldownMs: 110,
   },
-  // Deteksi bom ("BOOM"): nada tinggi di atas boomMinHz (100+ Hz untuk cowo)
+  // Deteksi bom ("boom"): suara lebih keras (melewati garis merah) + lafal "boom" (/u/ + /m/)
+  bombTrigger: {
+    minDb: -25, // Garis Merah (otomatis mengikuti voiceModes)
+    releaseDb: 6,
+    minBassRatio: 0.72, // dominasi frekuensi rendah/bulat "boom" (80-650 Hz)
+    maxBrightnessDb: -12, // memastikan bukan suara tajam seperti "piww" atau teriakan "aaah"
+    confirmFrames: 3, // bertahan ~50 ms agar ucapan "boom" terbaca mantap
+    cooldownMs: 8000,
+  },
+  // Analisis pitch fundamental suara manusia
   pitch: {
     fftSize: 2048,
     window: 1024,
-    minHz: 75, // batas bawah pencarian pitch (di bawah 95 Hz agar 95 Hz terbaca akurat)
-    maxHz: 1000,
-    highHz: 165, // batas nada tinggi bom (tetap, mengikuti voiceModes)
-    minClarity: 0.62, // cukup responsif untuk ucapan singkat "piw" maupun "boom"
-    minDb: -48, // batas volume minimum tetap
-    confirmFrames: 2, // butuh 2 frame berturut-turut di nada tinggi agar tidak bocor
-    cooldownMs: 8000,
+    minHz: 75,
+    maxHz: 430,
+    minClarity: 0.45,
   },
-  bomb: { duration: 0.7, maxRadius: 0.55, color: "#ff9d2e" },
+  bomb: { duration: 0.7, maxRadius: 0.55, color: "#ff3b3b" },
   bullet: { speed: 1.4, radius: 4, color: "#ffe066" },
 
   enemy: {
