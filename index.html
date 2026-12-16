@@ -8,6 +8,31 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <title>NoseDive Ace</title>
     <link rel="stylesheet" href="/src/style.css" />
+    <style>
+      .voice-mode-group {
+        display: flex;
+        gap: 8px;
+        justify-content: center;
+        margin: 12px 0 16px;
+      }
+      .voice-mode-btn {
+        padding: 8px 16px;
+        border-radius: 8px;
+        border: 1px solid rgba(232, 236, 255, 0.25);
+        background: rgba(255, 255, 255, 0.08);
+        color: #e8ecff;
+        font: inherit;
+        font-size: 14px;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+      .voice-mode-btn.active {
+        background: #ff9d2e;
+        border-color: #ff9d2e;
+        color: #05070f;
+        font-weight: 700;
+      }
+    </style>
   </head>
   <body>
     <div id="stage">
@@ -20,13 +45,24 @@
         </div>
         <div id="overlay">
           <h1>NoseDive Ace</h1>
-          <p>Gerakkan hidung untuk terbang. Bersuara <b>keras</b> ("pew!") untuk menembak dan tahan <b>nada tinggi</b> ("iiiiih") untuk bom.</p>
+          <p>Gerakkan hidung untuk terbang. Bersuara <b>keras</b> ("pew!") untuk menembak dan teriak <b>nada tinggi</b> ("duarr!" / "iiih!") untuk bom.</p>
+
+          <div class="voice-mode-group" role="group" aria-label="Pilih mode suara">
+            <button type="button" class="voice-mode-btn active" data-voice-mode="male">
+              🎙️ Mode Cowo (≥ 210 Hz)
+            </button>
+            <button type="button" class="voice-mode-btn" data-voice-mode="female">
+              🎙️ Mode Cewe (≥ 330 Hz)
+            </button>
+          </div>
+
           <button id="start-btn">Mulai</button>
           <p id="status"></p>
           <p class="hint">Layar penuh otomatis saat Mulai.<span class="hint-key"> Tekan F untuk beralih layar penuh.</span></p>
           <p class="hint hint-touch">Sandarkan ponsel di tempat yang stabil, wajah sekitar 30-40 cm dari layar.</p>
         </div>
         <div id="controls">
+          <button id="mode-btn" class="ctl" type="button" title="Ganti mode suara Cowo/Cewe">🎙️ Mode: Cowo</button>
           <button id="fs-btn" class="ctl" type="button" title="Layar penuh (F)">⛶ Layar penuh</button>
           <button id="rec-btn" class="ctl hidden" type="button">● Rekam</button>
           <button id="exit-btn" class="ctl hidden" type="button">Keluar</button>
