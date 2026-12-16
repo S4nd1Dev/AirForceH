@@ -4,8 +4,8 @@
 export const CONFIG = {
   canvas: { width: 960, height: 540 },
   camera: { width: 640, height: 480, facingMode: "user" },
-  // Audio mentah (tanpa pemrosesan browser) agar lonjakan volume "pew"/"duar" tidak diredam.
-  audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+  // autoGainControl aktif agar mic jarak 30-40 cm tetap kuat; noiseSuppression mati agar "pew"/"duar" tidak terpotong.
+  audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
   target: { fps: 15 },
   landmark: {
     // Versi WASM harus sama dengan versi @mediapipe/tasks-vision di package.json.
@@ -15,18 +15,17 @@ export const CONFIG = {
     noseIndex: 1, // indeks landmark ujung hidung pada face mesh MediaPipe
     smoothing: 0.5, // alpha EMA: 0 = sangat halus tapi lambat, 1 = tanpa smoothing
     // Area gerak hidung (koordinat kamera ternormalisasi) yang dipetakan ke seluruh layar.
-    // Dipersempit supaya pemain tidak perlu menggeser kepala sampai ke tepi frame kamera.
     range: { xMin: 0.3, xMax: 0.7, yMin: 0.3, yMax: 0.7 },
   },
   // Deteksi tembakan dari lonjakan volume mikrofon (lihat audio_fx.js).
   shoot: {
     fftSize: 1024, // jumlah sampel per analisis (~21 ms pada 48 kHz)
-    initialFloorDb: -60, // perkiraan awal kebisingan latar
-    floorAdapt: 0.02, // kecepatan adaptasi noise floor (EMA) saat suasana tenang
-    marginDb: 18, // seberapa keras di atas noise floor agar dianggap tembakan
-    minDb: -38, // batas minimum absolut, mencegah tembakan di ruangan yang sangat sunyi
-    releaseDb: 6, // hysteresis: level harus turun sejauh ini di bawah ambang sebelum bisa menembak lagi
-    cooldownMs: 150, // jeda minimum antar tembakan
+    initialFloorDb: -65, // perkiraan awal kebisingan latar
+    floorAdapt: 0.04, // kecepatan adaptasi noise floor (EMA) saat suasana tenang
+    marginDb: 11, // seberapa keras di atas noise floor agar dianggap tembakan (diturunkan dari 18 agar responsif)
+    minDb: -48, // batas minimum absolut (diturunkan dari -38 agar suara normal tetap tembus)
+    releaseDb: 4, // hysteresis: cukup turun 4 dB di bawah ambang untuk siap menembak lagi
+    cooldownMs: 110, // jeda minimum antar tembakan
   },
   // Preset batas frekuensi bom berdasarkan karakter suara.
   voiceModes: {
@@ -42,42 +41,41 @@ export const CONFIG = {
     maxHz: 1200, // batas atas pencarian nada
     highHz: 210, // otomatis mengikuti preset voiceModes saat mode dipilih
     rearmRatio: 0.85, // nada harus turun di bawah highHz * rasio ini sebelum bisa memicu lagi
-    minClarity: 0.65, // diturunkan dari 0.8 agar vokal "duarr"/"iiih" yang agak serak tetap terbaca
-    voicedMarginDb: 8, // level harus segini di atas noise floor agar dianggap bersuara
-    minDb: -45, // batas minimum absolut level suara untuk analisis nada
+    minClarity: 0.65, // kejernihan autokorelasi (0..1)
+    voicedMarginDb: 6, // level harus segini di atas noise floor agar dianggap bersuara
+    minDb: -52, // batas minimum absolut level suara untuk analisis nada
     confirmFrames: 2, // cukup 2 frame berturut-turut agar teriakan singkat langsung meledak
-    cooldownMs: 8000, // jeda minimum antar bom (bom membersihkan layar, jadi harus terasa langka)
+    cooldownMs: 8000, // jeda minimum antar bom
   },
-  bomb: { duration: 0.7, maxRadius: 0.55, color: "#ff9d2e" }, // duration detik; maxRadius relatif lebar layar
-  bullet: { speed: 1.4, radius: 4, color: "#ffe066" }, // speed dalam layar/detik (ternormalisasi)
+  bomb: { duration: 0.7, maxRadius: 0.55, color: "#ff9d2e" },
+  bullet: { speed: 1.4, radius: 4, color: "#ffe066" },
 
-  // Musuh: parameter kemunculan dan kecepatan umum. Definisi tiap jenis musuh ada di enemies.js.
-  // Semua jarak/kecepatan dalam satuan tinggi layar (ternormalisasi), kecepatan per detik.
+  // Musuh: parameter kemunculan dan kecepatan umum.
   enemy: {
-    firstSpawnDelay: 1.0, // jeda sebelum musuh pertama (detik)
-    startInterval: 1.4, // jarak antar kemunculan di awal permainan (detik)
-    minInterval: 0.6, // jarak antar kemunculan paling cepat (saat kesulitan maksimum)
-    rampSeconds: 90, // waktu sampai kesulitan mencapai maksimum
-    speedStart: 0.14, // kecepatan turun di awal
-    speedEnd: 0.28, // kecepatan turun saat kesulitan maksimum
-    swayAmp: 0.04, // simpangan goyang kiri-kanan (relatif lebar layar)
-    swayFreq: 1.6, // kecepatan goyangan (rad/detik)
+    firstSpawnDelay: 1.0,
+    startInterval: 1.4,
+    minInterval: 0.6,
+    rampSeconds: 90,
+    speedStart: 0.14,
+    speedEnd: 0.28,
+    swayAmp: 0.04,
+    swayFreq: 1.6,
   },
-  // Skor: kombo naik tiap musuh dikalahkan; musuh yang lolos memotong skor dan mereset kombo.
+  // Skor
   scoring: {
-    comboStep: 5, // setiap sekian kill berturut-turut, pengali naik 1
-    comboMaxMult: 4, // pengali skor maksimum
-    escapePenaltyRatio: 0.5, // skor yang dipotong = poin musuh x rasio ini (tidak sampai di bawah 0)
+    comboStep: 5,
+    comboMaxMult: 4,
+    escapePenaltyRatio: 0.5,
   },
   player: {
     lives: 5,
-    hitRadius: 0.03, // radius tabrakan pesawat (satuan tinggi layar), sengaja lebih kecil dari gambarnya
-    invulnerableSec: 1.5, // kedap setelah terkena musuh
-    restartDelaySec: 1.2, // jeda sebelum game over bisa di-restart dengan suara
+    hitRadius: 0.03,
+    invulnerableSec: 1.5,
+    restartDelaySec: 1.2,
   },
-  // Perekaman video bersuara (lihat recorder.js).
+  // Perekaman video bersuara
   record: {
-    fps: 30, // frame rate rekaman dari canvas
-    videoBitsPerSecond: 4_000_000, // ~4 Mbps, cukup tajam untuk 960x540
+    fps: 30,
+    videoBitsPerSecond: 4_000_000,
   },
 };
