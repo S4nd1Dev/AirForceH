@@ -45,14 +45,14 @@
         </div>
         <div id="overlay">
           <h1>NoseDive Ace</h1>
-          <p>Gerakkan hidung untuk terbang. Bersuara <b>keras</b> ("pew!") untuk menembak dan teriak <b>nada tinggi</b> ("duarr!" / "iiih!") untuk bom.</p>
+          <p>Gerakkan hidung untuk terbang. Ucapkan <b>"piw, piw!"</b> untuk menembak dan teriak <b>"BOOM!" / "DUARR!"</b> untuk bom.</p>
 
           <div class="voice-mode-group" role="group" aria-label="Pilih mode suara">
             <button type="button" class="voice-mode-btn active" data-voice-mode="male">
-              🎙️ Mode Cowo (≥ 210 Hz)
+              🎙️ Mode Cowo (Bom -22 dB)
             </button>
             <button type="button" class="voice-mode-btn" data-voice-mode="female">
-              🎙️ Mode Cewe (≥ 330 Hz)
+              🎙️ Mode Cewe (Bom -18 dB)
             </button>
           </div>
 
@@ -62,14 +62,15 @@
           <p class="hint hint-touch">Sandarkan ponsel di tempat yang stabil, wajah sekitar 30-40 cm dari layar.</p>
         </div>
         <div id="controls">
-          <button id="mode-btn" class="ctl" type="button" title="Ganti mode suara Cowo/Cewe">🎙️ Mode: Cowo</button>
+          <button id="bomb-down-btn" class="ctl" type="button" title="Turunkan batas bom (-2 dB, lebih gampang meledak)">-</button>
+          <button id="mode-btn" class="ctl" type="button" title="Ganti mode suara Cowo/Cewe">🎙️ Cowo (Bom -22 dB)</button>
+          <button id="bomb-up-btn" class="ctl" type="button" title="Naikkan batas bom (+2 dB, tidak gampang bocor)">+</button>
           <button id="fs-btn" class="ctl" type="button" title="Layar penuh (F)">⛶ Layar penuh</button>
           <button id="rec-btn" class="ctl hidden" type="button">● Rekam</button>
           <button id="exit-btn" class="ctl hidden" type="button">Keluar</button>
         </div>
       </main>
 
-      <!-- Muncul hanya di ponsel yang sedang portrait (diatur di style.css). Di dalam #stage supaya tetap terlihat saat layar penuh. -->
       <div id="rotate-hint" role="alert">
         <svg viewBox="0 0 64 64" aria-hidden="true">
           <rect x="20" y="6" width="24" height="52" rx="5" fill="none" stroke="#e8ecff" stroke-width="3" />
