@@ -2,11 +2,10 @@ import { CONFIG } from "./config.js";
 
 /**
 - Memperkirakan frekuensi dasar (Hz) dengan autokorelasi ternormalisasi (NSDF).
-- Memilih puncak pertama yang mendekati puncak tertinggi untuk menghindari kesalahan oktaf.
 - @param {Float32Array} buf waveform time-domain
 - @param {number} sampleRate
 - @param {{window:number, minHz:number, maxHz:number}} cfg
-- @returns {{hz:number, clarity:number}} hz = 0 jika tidak ada nada
+- @returns {{hz:number, clarity:number}}
  */
 export function detectPitch(buf, sampleRate, cfg) {
   const minLag = Math.max(2, Math.floor(sampleRate / cfg.maxHz));
@@ -44,19 +43,10 @@ export function detectPitch(buf, sampleRate, cfg) {
   return { hz: 0, clarity: 0 };
 }
 
-/**
-- Mengubah amplitudo RMS (0..1) ke desibel full scale.
-- @param {number} rms
-- @returns {number} dBFS, dibatasi minimum -100
- */
 function toDb(rms) {
   return rms > 0 ? Math.max(-100, 20 * Math.log10(rms)) : -100;
 }
 
-/**
-- Membuat AudioContext dan langsung mengaktifkannya (resume).
-- @returns {AudioContext}
- */
 export function createAudioContext() {
   const Ctor = window.AudioContext ?? window.webkitAudioContext;
   const ctx = new Ctor();
@@ -66,10 +56,8 @@ export function createAudioContext() {
 
 /**
 - Memulai analisis audio dari stream mikrofon.
-- @param {MediaStream} stream stream yang berisi track audio
-- @param {{onPew?: Function, onBomb?: Function}} [handlers] callback saat tembakan / bom terdeteksi
-- @param {AudioContext} [audioCtx] konteks audio yang sudah dibuat dari gestur pengguna
-- @returns {{update: Function, setHighHz: (hz:number) => void, stop: () => void}}
+- - Suara pelan/rendah (>= shootThreshold dan < bombThreshold) -> Tembak ("pew")
+- - Suara keras / teriak (>= bombThreshold) -> Bom ("BOOM!"), sekaligus menahan tembakan biasa agar tidak bentrok.
  */
 export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudioContext()) {
   if (stream.getAudioTracks().length === 0) {
@@ -77,6 +65,9 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
   }
 
   const cfg = CONFIG.shoot;
+  const bcfg = CONFIG.bombTrigger;
+  const pcfg = CONFIG.pitch;
+
   const source = audioCtx.createMediaStreamSource(stream);
   const analyser = audioCtx.createAnalyser();
   analyser.fftSize = cfg.fftSize;
@@ -84,37 +75,39 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
   source.connect(analyser);
   if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
 
-  const pcfg = CONFIG.pitch;
   const pitchAnalyser = audioCtx.createAnalyser();
   pitchAnalyser.fftSize = pcfg.fftSize;
   pitchAnalyser.smoothingTimeConstant = 0;
   source.connect(pitchAnalyser);
   const pitchBuffer = new Float32Array(pitchAnalyser.fftSize);
-  let highCount = 0;
-  let bombArmed = true;
-  let lastBomb = -Infinity;
-  let pitchHz = 0;
 
   const buffer = new Float32Array(analyser.fftSize);
   let floor = cfg.initialFloorDb;
+
+  // State tembakan
   let armed = true;
   let lastFire = -Infinity;
   let shotPeak = -100;
 
-  /**
-- Mengubah ambang frekuensi bom secara langsung (dipakai saat ganti mode Cowo/Cewe).
-- @param {number} hz
-   */
-  function setHighHz(hz) {
-    pcfg.highHz = hz;
-    highCount = 0;
+  // State bom (suara keras)
+  let loudCount = 0;
+  let bombArmed = true;
+  let lastBomb = -Infinity;
+  let pitchHz = 0;
+
+  function setVoicePreset(preset) {
+    if (!preset) return;
+    bcfg.marginDb = preset.bombMarginDb;
+    bcfg.minDb = preset.bombMinDb;
+    pcfg.highHz = preset.highHz;
+    loudCount = 0;
     bombArmed = true;
   }
 
-  /**
-- Analisis satu frame. Panggil dari game loop.
-- @param {number} now timestamp ms (performance.now / rAF)
-   */
+  function setHighHz(hz) {
+    pcfg.highHz = hz;
+  }
+
   function update(now) {
     if (audioCtx.state === "suspended") {
       audioCtx.resume().catch(() => {});
@@ -130,13 +123,38 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     }
 
     const threshold = Math.max(floor + cfg.marginDb, cfg.minDb);
+    const bombThreshold = Math.max(floor + bcfg.marginDb, bcfg.minDb);
 
-    // Saat suasana di bawah ambang tembak, perbarui noise floor dan pastikan trigger siap.
+    // 1. Cek pemicu BOM terlebih dahulu (suara keras / teriak)
+    let bombFired = false;
+    if (level >= bombThreshold) {
+      loudCount++;
+    } else {
+      loudCount = 0;
+      if (level < bombThreshold - bcfg.releaseDb) {
+        bombArmed = true;
+      }
+    }
+
+    if (bombArmed && loudCount >= bcfg.confirmFrames && now - lastBomb >= bcfg.cooldownMs) {
+      bombArmed = false;
+      lastBomb = now;
+      loudCount = 0;
+      bombFired = true;
+      // Kunci tembakan sesaat agar teriakan bom tidak ikut menembakkan peluru
+      armed = false;
+      lastFire = now;
+      handlers.onBomb?.(level);
+    }
+
+    // 2. Cek pemicu TEMBAK (suara pelan/rendah).
+    // Jika suara sudah masuk zona keras bom, jangan picu tembakan biasa agar tidak aktif bersamaan.
+    const isShoutingForBomb = level >= bombThreshold || bombFired;
+
     if (level < threshold) {
       floor += (level - floor) * cfg.floorAdapt;
       armed = true;
-    } else if (!armed) {
-      // Lacak puncak suara "piw" saat ini; begitu volume turun 6 dB di sela suku kata, langsung siap tembak lagi.
+    } else if (!armed && !isShoutingForBomb) {
       if (level > shotPeak) shotPeak = level;
       if (shotPeak - level >= cfg.peakDropDb) {
         armed = true;
@@ -144,7 +162,7 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     }
 
     let fired = false;
-    if (armed && level >= threshold && now - lastFire >= cfg.cooldownMs) {
+    if (!isShoutingForBomb && armed && level >= threshold && now - lastFire >= cfg.cooldownMs) {
       armed = false;
       lastFire = now;
       shotPeak = level;
@@ -152,7 +170,7 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
       handlers.onPew?.(level);
     }
 
-    // --- Deteksi nada tinggi yang ditahan -> bom ---
+    // 3. Pembacaan nada (Hz) untuk info di HUD
     const voiced = level >= Math.max(floor + pcfg.voicedMarginDb, pcfg.minDb);
     pitchHz = 0;
     if (voiced) {
@@ -161,31 +179,16 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
       if (p.clarity >= pcfg.minClarity) pitchHz = p.hz;
     }
 
-    let bombFired = false;
-    if (pitchHz >= pcfg.highHz) {
-      highCount++;
-    } else {
-      highCount = 0;
-      if (pitchHz < pcfg.highHz * pcfg.rearmRatio) bombArmed = true;
-    }
-
-    if (bombArmed && highCount >= pcfg.confirmFrames && now - lastBomb >= pcfg.cooldownMs) {
-      bombArmed = false;
-      lastBomb = now;
-      highCount = 0;
-      bombFired = true;
-      handlers.onBomb?.(pitchHz);
-    }
-
-    const bombCooldownLeftMs = Math.max(0, pcfg.cooldownMs - (now - lastBomb));
+    const bombCooldownLeftMs = Math.max(0, bcfg.cooldownMs - (now - lastBomb));
     return {
       level,
       floor,
       threshold,
+      bombThreshold,
       fired,
       pitchHz,
       bombFired,
-      bombCooldownMs: pcfg.cooldownMs,
+      bombCooldownMs: bcfg.cooldownMs,
       bombCooldownLeftMs,
     };
   }
@@ -195,5 +198,5 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     audioCtx.close().catch(() => {});
   }
 
-  return { update, setHighHz, stop };
+  return { update, setVoicePreset, setHighHz, stop };
 }
