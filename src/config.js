@@ -4,7 +4,7 @@
 export const CONFIG = {
   canvas: { width: 960, height: 540 },
   camera: { width: 640, height: 480, facingMode: "user" },
-  // Audio mentah tanpa pemrosesan browser agar lonjakan "pew" maupun teriakan "BOOM" tidak terkompresi.
+  // Audio mentah tanpa pemrosesan browser agar lonjakan "piw" dan teriakan "BOOM" tidak terkompresi.
   audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
   target: { fps: 15 },
   landmark: {
@@ -15,28 +15,29 @@ export const CONFIG = {
     smoothing: 0.5,
     range: { xMin: 0.3, xMax: 0.7, yMin: 0.3, yMax: 0.7 },
   },
-  // Deteksi tembakan: dibikin SANGAT RENDAH agar suara pelan / nada berat cowo langsung nembak.
+  // Deteksi tembakan ("piw"): responsif untuk suara rendah/pelan cowo & bisa beruntun cepat.
   shoot: {
     fftSize: 1024,
-    initialFloorDb: -68,
-    floorAdapt: 0.04,
-    marginDb: 7, // cukup 7 dB di atas noise ruangan untuk menembak
-    minDb: -55, // batas minimum sangat rendah (suara pelan/gumam langsung kebaca)
-    peakDropDb: 5, // turun 5 dB dari puncak "pew" langsung siap tembak lagi
-    cooldownMs: 110,
+    initialFloorDb: -60,
+    floorAdaptDown: 0.25, // cepat turun mengikuti keheningan ruangan
+    floorAdaptUp: 0.015, // pelan naik mengikuti noise ruangan tanpa ikut naik saat bersuara
+    marginDb: 10, // cukup +10 dB di atas suara ruangan untuk menembak
+    minDb: -50, // batas minimum absolut
+    peakDropDb: 4.5, // turun 4.5 dB di sela kata "piw - piw" langsung siap tembak lagi
+    cooldownMs: 95,
   },
   // Preset batas teriak bom berdasarkan karakter suara.
   voiceModes: {
-    male: { label: "Cowo", bombMarginDb: 20, bombMinDb: -28, highHz: 260 },
-    female: { label: "Cewe", bombMarginDb: 24, bombMinDb: -24, highHz: 360 },
+    male: { label: "Cowo", bombMarginDb: 26, bombMinDb: -22, highHz: 260 },
+    female: { label: "Cewe", bombMarginDb: 29, bombMinDb: -18, highHz: 360 },
   },
   defaultVoiceMode: "male",
-  // Deteksi bom: dipicu dari SUARA KERAS / TERIAKAN ("BOOM!" / "DUARR!").
+  // Deteksi bom: dipicu dari TERIAKAN KERAS ("BOOM!" / "DUARR!"), bukan ucapan "piw" biasa.
   bombTrigger: {
-    marginDb: 20, // lonjakan dB keras di atas noise floor (otomatis mengikuti voiceModes)
-    minDb: -28, // batas minimum volume teriakan bom (otomatis mengikuti voiceModes)
-    releaseDb: 8, // hysteresis setelah teriak bom
-    confirmFrames: 2, // bertahan ~35 ms agar ketukan meja/klik mouse tidak memicu bom
+    marginDb: 26, // lonjakan keras di atas noise ruangan (otomatis mengikuti voiceModes)
+    minDb: -22, // batas minimum teriakan bom (otomatis mengikuti voiceModes)
+    releaseDb: 6, // hysteresis setelah teriak bom
+    confirmFrames: 4, // harus bertahan ~65 ms agar "piw" pendek tidak memicu bom
     cooldownMs: 8000,
   },
   // Tetap dipertahankan untuk pembacaan frekuensi di HUD.
@@ -48,7 +49,7 @@ export const CONFIG = {
     highHz: 260,
     minClarity: 0.72,
     voicedMarginDb: 8,
-    minDb: -52,
+    minDb: -50,
     cooldownMs: 8000,
   },
   bomb: { duration: 0.7, maxRadius: 0.55, color: "#ff9d2e" },
