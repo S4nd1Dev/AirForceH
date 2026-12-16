@@ -4,8 +4,8 @@
 export const CONFIG = {
   canvas: { width: 960, height: 540 },
   camera: { width: 640, height: 480, facingMode: "user" },
-  // autoGainControl aktif agar mic jarak 30-40 cm tetap kuat; noiseSuppression mati agar "pew"/"duar" tidak terpotong.
-  audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
+  // Audio mentah tanpa pemrosesan browser agar lonjakan "piw" berkali-kali tidak terkompresi.
+  audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
   target: { fps: 15 },
   landmark: {
     // Versi WASM harus sama dengan versi @mediapipe/tasks-vision di package.json.
@@ -21,30 +21,30 @@ export const CONFIG = {
   shoot: {
     fftSize: 1024, // jumlah sampel per analisis (~21 ms pada 48 kHz)
     initialFloorDb: -65, // perkiraan awal kebisingan latar
-    floorAdapt: 0.04, // kecepatan adaptasi noise floor (EMA) saat suasana tenang
-    marginDb: 11, // seberapa keras di atas noise floor agar dianggap tembakan (diturunkan dari 18 agar responsif)
-    minDb: -48, // batas minimum absolut (diturunkan dari -38 agar suara normal tetap tembus)
-    releaseDb: 4, // hysteresis: cukup turun 4 dB di bawah ambang untuk siap menembak lagi
-    cooldownMs: 110, // jeda minimum antar tembakan
+    floorAdapt: 0.04, // kecepatan adaptasi noise floor saat suasana tenang
+    marginDb: 12, // lonjakan di atas noise floor untuk menembak
+    minDb: -50, // batas minimum absolut agar suara normal jarak 30-40 cm tetap peka
+    peakDropDb: 6, // volume cukup turun 6 dB dari puncak "piw" sebelumnya untuk siap tembak lagi
+    cooldownMs: 110, // jeda minimum antar tembakan cepat
   },
-  // Preset batas frekuensi bom berdasarkan karakter suara.
+  // Preset batas frekuensi bom berdasarkan karakter suara (harus di atas nada bicara "piw").
   voiceModes: {
-    male: { label: "Cowo", highHz: 210 },
-    female: { label: "Cewe", highHz: 330 },
+    male: { label: "Cowo", highHz: 290 },
+    female: { label: "Cewe", highHz: 420 },
   },
   defaultVoiceMode: "male",
-  // Deteksi bom dari nada tinggi (lihat audio_fx.js). Autokorelasi pada waveform.
+  // Deteksi bom dari nada tinggi yang DITAHAN (lihat audio_fx.js).
   pitch: {
     fftSize: 2048, // jendela analisis nada (~43 ms pada 48 kHz)
     window: 1024, // jumlah sampel yang dipakai untuk autokorelasi
     minHz: 80, // batas bawah pencarian nada
     maxHz: 1200, // batas atas pencarian nada
-    highHz: 210, // otomatis mengikuti preset voiceModes saat mode dipilih
+    highHz: 290, // otomatis mengikuti preset voiceModes saat mode dipilih
     rearmRatio: 0.85, // nada harus turun di bawah highHz * rasio ini sebelum bisa memicu lagi
-    minClarity: 0.65, // kejernihan autokorelasi (0..1)
-    voicedMarginDb: 6, // level harus segini di atas noise floor agar dianggap bersuara
-    minDb: -52, // batas minimum absolut level suara untuk analisis nada
-    confirmFrames: 2, // cukup 2 frame berturut-turut agar teriakan singkat langsung meledak
+    minClarity: 0.72, // kejernihan nada agar bunyi letupan "piw" tidak salah dibaca sebagai nada tinggi
+    voicedMarginDb: 8, // level harus segini di atas noise floor agar dianggap bersuara
+    minDb: -50, // batas minimum absolut level suara untuk analisis nada
+    confirmFrames: 8, // nada tinggi harus DITAHAN ~8 frame (~140 ms) agar "piw" pendek tidak memicu bom
     cooldownMs: 8000, // jeda minimum antar bom
   },
   bomb: { duration: 0.7, maxRadius: 0.55, color: "#ff9d2e" },
