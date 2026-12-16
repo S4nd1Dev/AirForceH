@@ -29,9 +29,10 @@ const recBtn = document.getElementById("rec-btn");
 const fsBtn = document.getElementById("fs-btn");
 const rotateBtn = document.getElementById("rotate-btn");
 const modeBtn = document.getElementById("mode-btn");
+const bombDownBtn = document.getElementById("bomb-down-btn");
+const bombUpBtn = document.getElementById("bomb-up-btn");
 const voiceModeBtns = document.querySelectorAll("[data-voice-mode]");
 
-/** Sama dengan aturan yang menampilkan pesan "putar ke landscape" di style.css. */
 const portraitBlock = window.matchMedia("(orientation: portrait) and (pointer: coarse) and (max-width: 600px)");
 
 const fpsMeter = new FpsMeter();
@@ -48,22 +49,32 @@ let stream = null;
 let recorder = null;
 let currentVoiceMode = CONFIG.defaultVoiceMode;
 
-/**
-- Mengubah mode suara aktif ("male" atau "female") beserta batas frekuensinya.
-- @param {"male" | "female"} modeKey
- */
+function syncModeButtonText() {
+  const preset = CONFIG.voiceModes[currentVoiceMode] ?? CONFIG.voiceModes.male;
+  if (modeBtn) {
+    modeBtn.textContent = `🎙️ ${preset.label} (Bom ${CONFIG.bombTrigger.minDb} dB)`;
+  }
+}
+
 function setVoiceMode(modeKey) {
   const preset = CONFIG.voiceModes[modeKey] ?? CONFIG.voiceModes.male;
   currentVoiceMode = modeKey in CONFIG.voiceModes ? modeKey : "male";
+  CONFIG.bombTrigger.marginDb = preset.bombMarginDb;
+  CONFIG.bombTrigger.minDb = preset.bombMinDb;
   CONFIG.pitch.highHz = preset.highHz;
-  audio?.setHighHz(preset.highHz);
+  audio?.setVoicePreset(preset);
 
   voiceModeBtns.forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.voiceMode === currentVoiceMode);
   });
-  if (modeBtn) {
-    modeBtn.textContent = `🎙️ Mode: ${preset.label} (${preset.highHz} Hz)`;
-  }
+  syncModeButtonText();
+}
+
+function changeBombSensitivity(deltaDb) {
+  CONFIG.bombTrigger.minDb = Math.min(-6, Math.max(-45, CONFIG.bombTrigger.minDb + deltaDb));
+  CONFIG.bombTrigger.marginDb = Math.min(40, Math.max(12, CONFIG.bombTrigger.marginDb + deltaDb));
+  audio?.adjustBombDb(deltaDb);
+  syncModeButtonText();
 }
 
 voiceModeBtns.forEach((btn) => {
@@ -75,11 +86,11 @@ modeBtn?.addEventListener("click", () => {
   setVoiceMode(nextMode);
 });
 
+bombDownBtn?.addEventListener("click", () => changeBombSensitivity(-2));
+bombUpBtn?.addEventListener("click", () => changeBombSensitivity(2));
+
 setVoiceMode(currentVoiceMode);
 
-/**
-- Menggambar pratinjau kamera (dicerminkan) di pojok kanan atas sebagai umpan balik posisi wajah.
- */
 function drawPreview() {
   const w = 160;
   const h = 120;
@@ -92,40 +103,39 @@ function drawPreview() {
 }
 
 /**
-- Menggambar meter volume mikrofon di kiri bawah: bar level, garis noise floor,
-- dan garis ambang tembak. Bar berkedip kuning saat tembakan terpicu.
-- @param {{level:number, floor:number, threshold:number, pitchHz:number}} a
-- @param {number} now
+- Menggambar meter volume mikrofon:
+- - Garis abu-abu: noise ruangan
+- - Garis merah: batas tembak ("piw")
+- - Garis oranye: batas teriak bom ("BOOM!")
  */
 function drawMicMeter(a, now) {
   const x = 12;
   const y = canvas.height - 52;
-  const w = 200;
+  const w = 220;
   const h = 10;
   const toX = (db) => x + (Math.min(0, Math.max(-80, db)) + 80) / 80 * w;
 
   ctx.fillStyle = "rgba(255,255,255,0.15)";
   ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = now < flashUntil ? "#ffe066" : "#4fd1ff";
+  ctx.fillStyle = a.level >= a.bombThreshold ? CONFIG.bomb.color : now < flashUntil ? "#ffe066" : "#4fd1ff";
   ctx.fillRect(x, y, toX(a.level) - x, h);
+
   ctx.fillStyle = "#888";
   ctx.fillRect(toX(a.floor), y - 3, 2, h + 6);
   ctx.fillStyle = "#ff5c5c";
   ctx.fillRect(toX(a.threshold), y - 3, 2, h + 6);
+  ctx.fillStyle = CONFIG.bomb.color;
+  ctx.fillRect(toX(a.bombThreshold), y - 4, 3, h + 8);
+
   ctx.fillStyle = "#e8ecff";
   ctx.font = "12px monospace";
-  ctx.fillText(`Mic ${a.level.toFixed(0)} dB | ambang ${a.threshold.toFixed(0)} dB`, x, y - 6);
-  const pitchTxt = a.pitchHz > 0 ? `${a.pitchHz.toFixed(0)} Hz` : "--";
+  ctx.fillText(`Mic ${a.level.toFixed(0)} dB | Pew ${a.threshold.toFixed(0)} | Bom ${a.bombThreshold.toFixed(0)}`, x, y - 6);
   const modeLabel = CONFIG.voiceModes[currentVoiceMode]?.label ?? "Cowo";
-  ctx.fillStyle = a.pitchHz >= CONFIG.pitch.highHz ? CONFIG.bomb.color : "#e8ecff";
-  ctx.fillText(`Nada ${pitchTxt} | ${modeLabel} >= ${CONFIG.pitch.highHz} Hz`, x, y + h + 16);
+  const pitchTxt = a.pitchHz > 0 ? `${a.pitchHz.toFixed(0)} Hz` : "--";
+  ctx.fillStyle = "#b8c0e0";
+  ctx.fillText(`Mode ${modeLabel} | Nada ${pitchTxt}`, x, y + h + 16);
 }
 
-/**
-- Menggambar indikator cooldown bom di tengah bawah: bar yang terisi seiring waktu.
-- @param {{bombCooldownMs:number, bombCooldownLeftMs:number}} a
-- @param {number} now
- */
 function drawBombCooldown(a, now) {
   const w = 260;
   const h = 16;
@@ -150,7 +160,7 @@ function drawBombCooldown(a, now) {
   }
 
   const text = ready
-    ? `BOM SIAP: nada >= ${CONFIG.pitch.highHz} Hz`
+    ? `BOM SIAP: teriak keras (>= ${a.bombThreshold.toFixed(0)} dB)`
     : `BOM ${(a.bombCooldownLeftMs / 1000).toFixed(1)} dtk`;
   ctx.textAlign = "center";
   ctx.font = "bold 13px monospace";
@@ -163,10 +173,6 @@ function drawBombCooldown(a, now) {
   ctx.restore();
 }
 
-/**
-- Loop utama: deteksi hidung, deteksi volume dan nada, update state, gambar, tampilkan FPS.
-- @param {number} now
- */
 function loop(now) {
   const dt = (now - lastTime) / 1000;
   lastTime = now;
@@ -199,21 +205,12 @@ function loop(now) {
   requestAnimationFrame(loop);
 }
 
-/**
-- Memformat detik menjadi mm:ss.
-- @param {number} sec
-- @returns {string}
- */
 function formatTime(sec) {
   const m = Math.floor(sec / 60);
   const s = Math.floor(sec % 60);
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-/**
-- Menghentikan rekaman yang sedang berjalan lalu mengunduh hasilnya sebagai file.
-- @returns {Promise<void>}
- */
 async function finishRecording() {
   if (!recorder) return;
   const blob = await recorder.stop();
@@ -222,10 +219,6 @@ async function finishRecording() {
   if (blob && blob.size > 0) downloadBlob(blob);
 }
 
-/**
-- Tombol Rekam/Berhenti: mulai merekam, atau berhenti lalu mengunduh videonya.
-- @returns {Promise<void>}
- */
 async function toggleRecording() {
   if (!recorder) return;
   if (recorder.recording) {
@@ -236,10 +229,6 @@ async function toggleRecording() {
   }
 }
 
-/**
-- Melepas semua sumber media: analisis audio (beserta AudioContext-nya), track kamera + mikrofon,
-- dan elemen video. Aman dipanggil berulang.
- */
 function releaseMedia() {
   audio?.stop();
   audio = null;
@@ -249,10 +238,6 @@ function releaseMedia() {
   video.srcObject = null;
 }
 
-/**
-- Alur mulai: izin kamera/mikrofon, mulai analisis audio, muat model, lalu sembunyikan overlay.
-- Dipanggil dari klik tombol karena izin media wajib berasal dari gestur pengguna.
- */
 async function start() {
   enterFullscreen(stage).then(lockLandscape);
   const audioCtx = createAudioContext();
@@ -262,7 +247,11 @@ async function start() {
   try {
     stream = await openMedia(video);
     audio = startAudioTriggers(stream, {}, audioCtx);
-    audio.setHighHz(CONFIG.pitch.highHz);
+    audio.setVoicePreset({
+      ...CONFIG.voiceModes[currentVoiceMode],
+      bombMarginDb: CONFIG.bombTrigger.marginDb,
+      bombMinDb: CONFIG.bombTrigger.minDb,
+    });
     recorder = GameRecorder.isSupported() ? new GameRecorder(canvas, stream) : null;
     exitBtn.classList.remove("hidden");
     statusEl.textContent = "Memuat model deteksi wajah...";
@@ -282,11 +271,6 @@ async function start() {
   }
 }
 
-/**
-- Keluar dari kamera: simpan rekaman yang masih berjalan (jika ada), hentikan track
-- kamera + mikrofon dan analisis audio, lalu tampilkan lagi overlay agar pemain bisa klik Mulai.
-- @returns {Promise<void>}
- */
 async function stopCamera() {
   if (recorder?.recording) await finishRecording();
   recorder = null;
@@ -304,7 +288,6 @@ startBtn.addEventListener("click", start);
 exitBtn.addEventListener("click", stopCamera);
 recBtn.addEventListener("click", toggleRecording);
 
-/** Menyesuaikan teks tombol layar penuh dengan status sekarang. */
 function syncFullscreenButton() {
   fsBtn.textContent = isFullscreen() ? "✕ Keluar layar penuh" : "⛶ Layar penuh";
 }
