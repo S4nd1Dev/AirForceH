@@ -47,6 +47,37 @@ function toDb(rms) {
   return rms > 0 ? Math.max(-100, 20 * Math.log10(rms)) : -100;
 }
 
+/**
+- Menghitung rasio energi frekuensi rendah/berat ("BOOM"/"DUARR": 100-900 Hz)
+- terhadap frekuensi tinggi/tajam ("piww": 1500-4500 Hz).
+- @param {Float32Array} freqDb array dBFS dari analyser.getFloatFrequencyData()
+- @param {number} sampleRate
+- @param {number} fftSize
+- @returns {number} 0..1 (mendekati 1 = suara berat/bass, mendekati 0 = suara tajam/tinggi)
+ */
+function computeBassRatio(freqDb, sampleRate, fftSize) {
+  const binHz = sampleRate / fftSize;
+  const lowStart = Math.max(1, Math.floor(100 / binHz));
+  const lowEnd = Math.min(freqDb.length - 1, Math.ceil(900 / binHz));
+  const highStart = Math.max(lowEnd + 1, Math.floor(1500 / binHz));
+  const highEnd = Math.min(freqDb.length - 1, Math.ceil(4500 / binHz));
+
+  let lowPower = 0;
+  for (let i = lowStart; i <= lowEnd; i++) {
+    const db = freqDb[i];
+    if (Number.isFinite(db) && db > -100) lowPower += Math.pow(10, db / 10);
+  }
+
+  let highPower = 0;
+  for (let i = highStart; i <= highEnd; i++) {
+    const db = freqDb[i];
+    if (Number.isFinite(db) && db > -100) highPower += Math.pow(10, db / 10);
+  }
+
+  const total = lowPower + highPower;
+  return total > 0 ? lowPower / total : 0;
+}
+
 export function createAudioContext() {
   const Ctor = window.AudioContext ?? window.webkitAudioContext;
   const ctx = new Ctor();
@@ -56,8 +87,8 @@ export function createAudioContext() {
 
 /**
 - Memulai analisis audio dari stream mikrofon.
-- - Ucapan "piw" (lonjakan volume normal) -> Tembak beruntun
-- - Teriakan keras & ditahan ("BOOM!" / "DUARR!") -> Bom
+- - Ucapan "piw" (lonjakan volume, frekuensi tajam) -> Tembak beruntun
+- - Teriakan berat & keras ("BOOM!" / "DUARR!") -> Bom
  */
 export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudioContext()) {
   if (stream.getAudioTracks().length === 0) {
@@ -82,6 +113,7 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
   const pitchBuffer = new Float32Array(pitchAnalyser.fftSize);
 
   const buffer = new Float32Array(analyser.fftSize);
+  const freqBuffer = new Float32Array(analyser.frequencyBinCount);
   let floor = cfg.initialFloorDb;
 
   // State tembakan ("piw")
@@ -90,7 +122,7 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
   let shotPeak = -100;
 
   // State bom ("BOOM!")
-  let loudCount = 0;
+  let loudBassCount = 0;
   let bombArmed = true;
   let lastBomb = -Infinity;
   let pitchHz = 0;
@@ -99,14 +131,17 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     if (!preset) return;
     bcfg.marginDb = preset.bombMarginDb;
     bcfg.minDb = preset.bombMinDb;
+    if (typeof preset.minBassRatio === "number") {
+      bcfg.minBassRatio = preset.minBassRatio;
+    }
     pcfg.highHz = preset.highHz;
-    loudCount = 0;
+    loudBassCount = 0;
     bombArmed = true;
   }
 
   function adjustBombDb(deltaDb) {
-    bcfg.minDb = Math.min(-6, Math.max(-45, bcfg.minDb + deltaDb));
-    bcfg.marginDb = Math.min(40, Math.max(12, bcfg.marginDb + deltaDb));
+    bcfg.minDb = Math.min(-4, Math.max(-40, bcfg.minDb + deltaDb));
+    bcfg.marginDb = Math.min(45, Math.max(14, bcfg.marginDb + deltaDb));
   }
 
   function setHighHz(hz) {
@@ -119,11 +154,14 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     }
 
     analyser.getFloatTimeDomainData(buffer);
+    analyser.getFloatFrequencyData(freqBuffer);
+
     let sum = 0;
     for (let i = 0; i < buffer.length; i++) sum += buffer[i] * buffer[i];
     const level = toDb(Math.sqrt(sum / buffer.length));
+    const bassRatio = computeBassRatio(freqBuffer, audioCtx.sampleRate, analyser.fftSize);
 
-    // 1. Update noise floor secara asimetris (tidak pernah terkunci walau ruangan agak berisik)
+    // 1. Update noise floor secara asimetris
     if (level < floor) {
       floor += (level - floor) * cfg.floorAdaptDown;
     } else if (level < floor + cfg.marginDb) {
@@ -135,27 +173,29 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     const bombThreshold = Math.max(floor + bcfg.marginDb, bcfg.minDb);
     const bombReady = now - lastBomb >= bcfg.cooldownMs;
 
-    // 2. Deteksi BOM (teriakan keras yang ditahan >= confirmFrames)
+    // 2. Deteksi BOM: harus KERAS (>= bombThreshold) DAN BERAT/NGE-BASS (bassRatio >= minBassRatio).
+    // Ucapan "piww" punya bassRatio rendah (banyak frekuensi tinggi dari huruf "i"), jadi tidak akan memicu bom.
+    const isBombCandidate = level >= bombThreshold && bassRatio >= bcfg.minBassRatio;
     let bombFired = false;
-    if (level >= bombThreshold) {
-      loudCount++;
+
+    if (isBombCandidate) {
+      loudBassCount++;
     } else {
-      loudCount = Math.max(0, loudCount - 1);
+      loudBassCount = Math.max(0, loudBassCount - 1);
       if (level < bombThreshold - bcfg.releaseDb) {
         bombArmed = true;
       }
     }
 
-    if (bombReady && bombArmed && loudCount >= bcfg.confirmFrames) {
+    if (bombReady && bombArmed && loudBassCount >= bcfg.confirmFrames) {
       bombArmed = false;
       lastBomb = now;
-      loudCount = 0;
+      loudBassCount = 0;
       bombFired = true;
       handlers.onBomb?.(level);
     }
 
-    // 3. Deteksi TEMBAK ("piw, piw, piw"):
-    // Re-arm otomatis saat volume turun di bawah threshold ATAU turun 4.5 dB di sela ucapan "piw".
+    // 3. Deteksi TEMBAK ("piw, piw, piw")
     if (level < threshold) {
       armed = true;
       shotPeak = level;
@@ -167,8 +207,8 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
       }
     }
 
-    // Jangan blokir tembakan saat bom cooldown; hanya tahan tepat saat bom meledak.
-    const suppressShot = bombFired || (bombReady && loudCount >= 3);
+    // Hanya tahan tembakan biasa ketika teriakan bass bom sedang berlangsung
+    const suppressShot = bombFired || (bombReady && loudBassCount >= 3);
 
     let fired = false;
     if (!suppressShot && armed && level >= threshold && now - lastFire >= cfg.cooldownMs) {
@@ -194,6 +234,8 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
       floor,
       threshold,
       bombThreshold,
+      bassRatio,
+      minBassRatio: bcfg.minBassRatio,
       fired,
       pitchHz,
       bombFired,
