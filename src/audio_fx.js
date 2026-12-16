@@ -56,8 +56,8 @@ export function createAudioContext() {
 
 /**
 - Memulai analisis audio dari stream mikrofon.
-- - Suara pelan/rendah (>= shootThreshold dan < bombThreshold) -> Tembak ("pew")
-- - Suara keras / teriak (>= bombThreshold) -> Bom ("BOOM!"), sekaligus menahan tembakan biasa agar tidak bentrok.
+- - Ucapan "piw" (lonjakan volume normal) -> Tembak beruntun
+- - Teriakan keras & ditahan ("BOOM!" / "DUARR!") -> Bom
  */
 export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudioContext()) {
   if (stream.getAudioTracks().length === 0) {
@@ -84,12 +84,12 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
   const buffer = new Float32Array(analyser.fftSize);
   let floor = cfg.initialFloorDb;
 
-  // State tembakan
+  // State tembakan ("piw")
   let armed = true;
   let lastFire = -Infinity;
   let shotPeak = -100;
 
-  // State bom (suara keras)
+  // State bom ("BOOM!")
   let loudCount = 0;
   let bombArmed = true;
   let lastBomb = -Infinity;
@@ -102,6 +102,11 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     pcfg.highHz = preset.highHz;
     loudCount = 0;
     bombArmed = true;
+  }
+
+  function adjustBombDb(deltaDb) {
+    bcfg.minDb = Math.min(-6, Math.max(-45, bcfg.minDb + deltaDb));
+    bcfg.marginDb = Math.min(40, Math.max(12, bcfg.marginDb + deltaDb));
   }
 
   function setHighHz(hz) {
@@ -118,51 +123,55 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     for (let i = 0; i < buffer.length; i++) sum += buffer[i] * buffer[i];
     const level = toDb(Math.sqrt(sum / buffer.length));
 
+    // 1. Update noise floor secara asimetris (tidak pernah terkunci walau ruangan agak berisik)
     if (level < floor) {
-      floor += (level - floor) * 0.2;
+      floor += (level - floor) * cfg.floorAdaptDown;
+    } else if (level < floor + cfg.marginDb) {
+      floor += (level - floor) * cfg.floorAdaptUp;
     }
+    floor = Math.min(-32, Math.max(-85, floor));
 
     const threshold = Math.max(floor + cfg.marginDb, cfg.minDb);
     const bombThreshold = Math.max(floor + bcfg.marginDb, bcfg.minDb);
+    const bombReady = now - lastBomb >= bcfg.cooldownMs;
 
-    // 1. Cek pemicu BOM terlebih dahulu (suara keras / teriak)
+    // 2. Deteksi BOM (teriakan keras yang ditahan >= confirmFrames)
     let bombFired = false;
     if (level >= bombThreshold) {
       loudCount++;
     } else {
-      loudCount = 0;
+      loudCount = Math.max(0, loudCount - 1);
       if (level < bombThreshold - bcfg.releaseDb) {
         bombArmed = true;
       }
     }
 
-    if (bombArmed && loudCount >= bcfg.confirmFrames && now - lastBomb >= bcfg.cooldownMs) {
+    if (bombReady && bombArmed && loudCount >= bcfg.confirmFrames) {
       bombArmed = false;
       lastBomb = now;
       loudCount = 0;
       bombFired = true;
-      // Kunci tembakan sesaat agar teriakan bom tidak ikut menembakkan peluru
-      armed = false;
-      lastFire = now;
       handlers.onBomb?.(level);
     }
 
-    // 2. Cek pemicu TEMBAK (suara pelan/rendah).
-    // Jika suara sudah masuk zona keras bom, jangan picu tembakan biasa agar tidak aktif bersamaan.
-    const isShoutingForBomb = level >= bombThreshold || bombFired;
-
+    // 3. Deteksi TEMBAK ("piw, piw, piw"):
+    // Re-arm otomatis saat volume turun di bawah threshold ATAU turun 4.5 dB di sela ucapan "piw".
     if (level < threshold) {
-      floor += (level - floor) * cfg.floorAdapt;
       armed = true;
-    } else if (!armed && !isShoutingForBomb) {
+      shotPeak = level;
+    } else if (!armed) {
       if (level > shotPeak) shotPeak = level;
       if (shotPeak - level >= cfg.peakDropDb) {
         armed = true;
+        shotPeak = level;
       }
     }
 
+    // Jangan blokir tembakan saat bom cooldown; hanya tahan tepat saat bom meledak.
+    const suppressShot = bombFired || (bombReady && loudCount >= 3);
+
     let fired = false;
-    if (!isShoutingForBomb && armed && level >= threshold && now - lastFire >= cfg.cooldownMs) {
+    if (!suppressShot && armed && level >= threshold && now - lastFire >= cfg.cooldownMs) {
       armed = false;
       lastFire = now;
       shotPeak = level;
@@ -170,7 +179,7 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
       handlers.onPew?.(level);
     }
 
-    // 3. Pembacaan nada (Hz) untuk info di HUD
+    // 4. Pembacaan nada (Hz) untuk info di HUD
     const voiced = level >= Math.max(floor + pcfg.voicedMarginDb, pcfg.minDb);
     pitchHz = 0;
     if (voiced) {
@@ -198,5 +207,5 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     audioCtx.close().catch(() => {});
   }
 
-  return { update, setVoicePreset, setHighHz, stop };
+  return { update, setVoicePreset, adjustBombDb, setHighHz, stop };
 }
