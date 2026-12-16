@@ -1,5 +1,5 @@
 /**
- * Konfigurasi terpusat. Semua angka "ajaib" ditaruh di sini agar mudah di-tuning.
+- Konfigurasi terpusat. Semua angka "ajaib" ditaruh di sini agar mudah di-tuning.
  */
 export const CONFIG = {
   canvas: { width: 960, height: 540 },
@@ -28,18 +28,24 @@ export const CONFIG = {
     releaseDb: 6, // hysteresis: level harus turun sejauh ini di bawah ambang sebelum bisa menembak lagi
     cooldownMs: 150, // jeda minimum antar tembakan
   },
-  // Deteksi bom dari nada tinggi yang ditahan (lihat audio_fx.js). Autokorelasi pada waveform.
+  // Preset batas frekuensi bom berdasarkan karakter suara.
+  voiceModes: {
+    male: { label: "Cowo", highHz: 210 },
+    female: { label: "Cewe", highHz: 330 },
+  },
+  defaultVoiceMode: "male",
+  // Deteksi bom dari nada tinggi (lihat audio_fx.js). Autokorelasi pada waveform.
   pitch: {
     fftSize: 2048, // jendela analisis nada (~43 ms pada 48 kHz)
     window: 1024, // jumlah sampel yang dipakai untuk autokorelasi
     minHz: 80, // batas bawah pencarian nada
     maxHz: 1200, // batas atas pencarian nada
-    highHz: 450, // nada di atas ini dianggap "tinggi" -> bom (tuning lewat HUD)
+    highHz: 210, // otomatis mengikuti preset voiceModes saat mode dipilih
     rearmRatio: 0.85, // nada harus turun di bawah highHz * rasio ini sebelum bisa memicu lagi
-    minClarity: 0.8, // kejernihan autokorelasi (0..1); di bawah ini dianggap bukan nada
+    minClarity: 0.65, // diturunkan dari 0.8 agar vokal "duarr"/"iiih" yang agak serak tetap terbaca
     voicedMarginDb: 8, // level harus segini di atas noise floor agar dianggap bersuara
     minDb: -45, // batas minimum absolut level suara untuk analisis nada
-    confirmFrames: 3, // nada tinggi harus bertahan sekian frame berturut-turut
+    confirmFrames: 2, // cukup 2 frame berturut-turut agar teriakan singkat langsung meledak
     cooldownMs: 8000, // jeda minimum antar bom (bom membersihkan layar, jadi harus terasa langka)
   },
   bomb: { duration: 0.7, maxRadius: 0.55, color: "#ff9d2e" }, // duration detik; maxRadius relatif lebar layar
