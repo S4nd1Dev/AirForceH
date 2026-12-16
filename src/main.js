@@ -28,6 +28,8 @@ const exitBtn = document.getElementById("exit-btn");
 const recBtn = document.getElementById("rec-btn");
 const fsBtn = document.getElementById("fs-btn");
 const rotateBtn = document.getElementById("rotate-btn");
+const modeBtn = document.getElementById("mode-btn");
+const voiceModeBtns = document.querySelectorAll("[data-voice-mode]");
 
 /** Sama dengan aturan yang menampilkan pesan "putar ke landscape" di style.css. */
 const portraitBlock = window.matchMedia("(orientation: portrait) and (pointer: coarse) and (max-width: 600px)");
@@ -44,9 +46,39 @@ let flashUntil = 0;
 let stream = null;
 /** @type {GameRecorder | null} */
 let recorder = null;
+let currentVoiceMode = CONFIG.defaultVoiceMode;
 
 /**
- * Menggambar pratinjau kamera (dicerminkan) di pojok kanan atas sebagai umpan balik posisi wajah.
+- Mengubah mode suara aktif ("male" atau "female") beserta batas frekuensinya.
+- @param {"male" | "female"} modeKey
+ */
+function setVoiceMode(modeKey) {
+  const preset = CONFIG.voiceModes[modeKey] ?? CONFIG.voiceModes.male;
+  currentVoiceMode = modeKey in CONFIG.voiceModes ? modeKey : "male";
+  CONFIG.pitch.highHz = preset.highHz;
+  audio?.setHighHz(preset.highHz);
+
+  voiceModeBtns.forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.voiceMode === currentVoiceMode);
+  });
+  if (modeBtn) {
+    modeBtn.textContent = `🎙️ Mode: ${preset.label} (${preset.highHz} Hz)`;
+  }
+}
+
+voiceModeBtns.forEach((btn) => {
+  btn.addEventListener("click", () => setVoiceMode(btn.dataset.voiceMode));
+});
+
+modeBtn?.addEventListener("click", () => {
+  const nextMode = currentVoiceMode === "male" ? "female" : "male";
+  setVoiceMode(nextMode);
+});
+
+setVoiceMode(currentVoiceMode);
+
+/**
+- Menggambar pratinjau kamera (dicerminkan) di pojok kanan atas sebagai umpan balik posisi wajah.
  */
 function drawPreview() {
   const w = 160;
@@ -60,10 +92,10 @@ function drawPreview() {
 }
 
 /**
- * Menggambar meter volume mikrofon di kiri bawah: bar level, garis noise floor,
- * dan garis ambang tembak. Bar berkedip kuning saat tembakan terpicu.
- * @param {{level:number, floor:number, threshold:number}} a
- * @param {number} now
+- Menggambar meter volume mikrofon di kiri bawah: bar level, garis noise floor,
+- dan garis ambang tembak. Bar berkedip kuning saat tembakan terpicu.
+- @param {{level:number, floor:number, threshold:number, pitchHz:number}} a
+- @param {number} now
  */
 function drawMicMeter(a, now) {
   const x = 12;
@@ -84,18 +116,18 @@ function drawMicMeter(a, now) {
   ctx.font = "12px monospace";
   ctx.fillText(`Mic ${a.level.toFixed(0)} dB | ambang ${a.threshold.toFixed(0)} dB`, x, y - 6);
   const pitchTxt = a.pitchHz > 0 ? `${a.pitchHz.toFixed(0)} Hz` : "--";
+  const modeLabel = CONFIG.voiceModes[currentVoiceMode]?.label ?? "Cowo";
   ctx.fillStyle = a.pitchHz >= CONFIG.pitch.highHz ? CONFIG.bomb.color : "#e8ecff";
-  ctx.fillText(`Nada ${pitchTxt} | bom di >= ${CONFIG.pitch.highHz} Hz`, x, y + h + 16);
+  ctx.fillText(`Nada ${pitchTxt} | ${modeLabel} >= ${CONFIG.pitch.highHz} Hz`, x, y + h + 16);
 }
 
 /**
- * Menggambar indikator cooldown bom di tengah bawah: bar yang terisi seiring waktu.
- * Saat siap, bar berwarna bom dan berdenyut sebagai petunjuk bahwa nada tinggi bisa dipakai.
- * @param {{bombCooldownMs:number, bombCooldownLeftMs:number}} a
- * @param {number} now
+- Menggambar indikator cooldown bom di tengah bawah: bar yang terisi seiring waktu.
+- @param {{bombCooldownMs:number, bombCooldownLeftMs:number}} a
+- @param {number} now
  */
 function drawBombCooldown(a, now) {
-  const w = 240;
+  const w = 260;
   const h = 16;
   const x = (canvas.width - w) / 2;
   const y = canvas.height - 34;
@@ -118,7 +150,7 @@ function drawBombCooldown(a, now) {
   }
 
   const text = ready
-    ? "BOM SIAP: tahan nada tinggi (iiih)"
+    ? `BOM SIAP: nada >= ${CONFIG.pitch.highHz} Hz`
     : `BOM ${(a.bombCooldownLeftMs / 1000).toFixed(1)} dtk`;
   ctx.textAlign = "center";
   ctx.font = "bold 13px monospace";
@@ -132,8 +164,8 @@ function drawBombCooldown(a, now) {
 }
 
 /**
- * Loop utama: deteksi hidung, deteksi volume dan nada, update state, gambar, tampilkan FPS.
- * @param {number} now
+- Loop utama: deteksi hidung, deteksi volume dan nada, update state, gambar, tampilkan FPS.
+- @param {number} now
  */
 function loop(now) {
   const dt = (now - lastTime) / 1000;
@@ -155,8 +187,6 @@ function loop(now) {
     if (shoot) flashUntil = now + 120;
   }
 
-  // Game hanya berjalan setelah klik Mulai, dan dijeda selama ponsel portrait
-  // (saat itu layar tertutup pesan "putar ke landscape", jadi musuh tidak boleh menyerang).
   if (running && !portraitBlock.matches) updateGame(game, dt, { nose, shoot, bomb });
   drawGame(ctx, game);
   if (running) drawPreview();
@@ -170,9 +200,9 @@ function loop(now) {
 }
 
 /**
- * Memformat detik menjadi mm:ss.
- * @param {number} sec
- * @returns {string}
+- Memformat detik menjadi mm:ss.
+- @param {number} sec
+- @returns {string}
  */
 function formatTime(sec) {
   const m = Math.floor(sec / 60);
@@ -181,8 +211,8 @@ function formatTime(sec) {
 }
 
 /**
- * Menghentikan rekaman yang sedang berjalan lalu mengunduh hasilnya sebagai file.
- * @returns {Promise<void>}
+- Menghentikan rekaman yang sedang berjalan lalu mengunduh hasilnya sebagai file.
+- @returns {Promise<void>}
  */
 async function finishRecording() {
   if (!recorder) return;
@@ -193,8 +223,8 @@ async function finishRecording() {
 }
 
 /**
- * Tombol Rekam/Berhenti: mulai merekam, atau berhenti lalu mengunduh videonya.
- * @returns {Promise<void>}
+- Tombol Rekam/Berhenti: mulai merekam, atau berhenti lalu mengunduh videonya.
+- @returns {Promise<void>}
  */
 async function toggleRecording() {
   if (!recorder) return;
@@ -207,8 +237,8 @@ async function toggleRecording() {
 }
 
 /**
- * Melepas semua sumber media: analisis audio (beserta AudioContext-nya), track kamera + mikrofon,
- * dan elemen video. Aman dipanggil berulang.
+- Melepas semua sumber media: analisis audio (beserta AudioContext-nya), track kamera + mikrofon,
+- dan elemen video. Aman dipanggil berulang.
  */
 function releaseMedia() {
   audio?.stop();
@@ -220,12 +250,10 @@ function releaseMedia() {
 }
 
 /**
- * Alur mulai: izin kamera/mikrofon, mulai analisis audio, muat model, lalu sembunyikan overlay.
- * Dipanggil dari klik tombol karena izin media wajib berasal dari gestur pengguna.
+- Alur mulai: izin kamera/mikrofon, mulai analisis audio, muat model, lalu sembunyikan overlay.
+- Dipanggil dari klik tombol karena izin media wajib berasal dari gestur pengguna.
  */
 async function start() {
-  // Dua baris berikut harus berjalan sinkron di dalam klik, sebelum await apa pun:
-  // layar penuh + kunci landscape (Android), dan AudioContext (syarat iOS Safari).
   enterFullscreen(stage).then(lockLandscape);
   const audioCtx = createAudioContext();
 
@@ -234,18 +262,19 @@ async function start() {
   try {
     stream = await openMedia(video);
     audio = startAudioTriggers(stream, {}, audioCtx);
+    audio.setHighHz(CONFIG.pitch.highHz);
     recorder = GameRecorder.isSupported() ? new GameRecorder(canvas, stream) : null;
     exitBtn.classList.remove("hidden");
     statusEl.textContent = "Memuat model deteksi wajah...";
     await initLandmarker();
-    if (!stream) return; // tombol Keluar ditekan saat model masih dimuat
-    Object.assign(game, createGame(game.highScore)); // ronde baru: musuh mulai muncul dari nol
+    if (!stream) return;
+    Object.assign(game, createGame(game.highScore));
     running = true;
     overlay.classList.add("hidden");
     recBtn.classList.toggle("hidden", !recorder);
   } catch (err) {
-    if (!audio) audioCtx.close().catch(() => {}); // belum dipakai analisis audio
-    releaseMedia(); // jangan biarkan kamera menyala setelah gagal
+    if (!audio) audioCtx.close().catch(() => {});
+    releaseMedia();
     recorder = null;
     exitBtn.classList.add("hidden");
     statusEl.textContent = err.message;
@@ -254,12 +283,12 @@ async function start() {
 }
 
 /**
- * Keluar dari kamera: simpan rekaman yang masih berjalan (jika ada), hentikan track
- * kamera + mikrofon dan analisis audio, lalu tampilkan lagi overlay agar pemain bisa klik Mulai.
- * @returns {Promise<void>}
+- Keluar dari kamera: simpan rekaman yang masih berjalan (jika ada), hentikan track
+- kamera + mikrofon dan analisis audio, lalu tampilkan lagi overlay agar pemain bisa klik Mulai.
+- @returns {Promise<void>}
  */
 async function stopCamera() {
-  if (recorder?.recording) await finishRecording(); // harus sebelum track mikrofon dimatikan
+  if (recorder?.recording) await finishRecording();
   recorder = null;
   recBtn.classList.add("hidden");
   running = false;
@@ -287,11 +316,9 @@ if (isFullscreenSupported(stage)) {
     if (e.key.toLowerCase() === "f" && !e.ctrlKey && !e.metaKey && !e.altKey) toggleFullscreen(stage);
   });
 } else {
-  fsBtn.classList.add("hidden"); // mis. iPhone: layar penuh elemen tidak didukung
+  fsBtn.classList.add("hidden");
 }
 
-// Tombol "Putar otomatis" di pesan landscape: layar penuh lalu kunci landscape.
-// Hanya ada di browser yang mendukung kunci orientasi (Android); di iPhone pemain memutar sendiri.
 if (canLockOrientation()) {
   rotateBtn.addEventListener("click", () => enterFullscreen(stage).then(lockLandscape));
 } else {
