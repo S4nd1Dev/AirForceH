@@ -61,6 +61,7 @@ function setVoiceMode(modeKey) {
   currentVoiceMode = modeKey in CONFIG.voiceModes ? modeKey : "male";
   CONFIG.bombTrigger.marginDb = preset.bombMarginDb;
   CONFIG.bombTrigger.minDb = preset.bombMinDb;
+  CONFIG.bombTrigger.minBassRatio = preset.minBassRatio;
   CONFIG.pitch.highHz = preset.highHz;
   audio?.setVoicePreset(preset);
 
@@ -71,8 +72,8 @@ function setVoiceMode(modeKey) {
 }
 
 function changeBombSensitivity(deltaDb) {
-  CONFIG.bombTrigger.minDb = Math.min(-6, Math.max(-45, CONFIG.bombTrigger.minDb + deltaDb));
-  CONFIG.bombTrigger.marginDb = Math.min(40, Math.max(12, CONFIG.bombTrigger.marginDb + deltaDb));
+  CONFIG.bombTrigger.minDb = Math.min(-4, Math.max(-40, CONFIG.bombTrigger.minDb + deltaDb));
+  CONFIG.bombTrigger.marginDb = Math.min(45, Math.max(14, CONFIG.bombTrigger.marginDb + deltaDb));
   audio?.adjustBombDb(deltaDb);
   syncModeButtonText();
 }
@@ -103,21 +104,20 @@ function drawPreview() {
 }
 
 /**
-- Menggambar meter volume mikrofon:
-- - Garis abu-abu: noise ruangan
-- - Garis merah: batas tembak ("piw")
-- - Garis oranye: batas teriak bom ("BOOM!")
+- Menggambar meter volume mikrofon beserta indikator Bass (%) untuk membedakan "piww" vs "BOOM".
  */
 function drawMicMeter(a, now) {
   const x = 12;
   const y = canvas.height - 52;
-  const w = 220;
+  const w = 230;
   const h = 10;
   const toX = (db) => x + (Math.min(0, Math.max(-80, db)) + 80) / 80 * w;
 
+  const isBombTone = a.level >= a.bombThreshold && a.bassRatio >= a.minBassRatio;
+
   ctx.fillStyle = "rgba(255,255,255,0.15)";
   ctx.fillRect(x, y, w, h);
-  ctx.fillStyle = a.level >= a.bombThreshold ? CONFIG.bomb.color : now < flashUntil ? "#ffe066" : "#4fd1ff";
+  ctx.fillStyle = isBombTone ? CONFIG.bomb.color : now < flashUntil ? "#ffe066" : "#4fd1ff";
   ctx.fillRect(x, y, toX(a.level) - x, h);
 
   ctx.fillStyle = "#888";
@@ -131,13 +131,14 @@ function drawMicMeter(a, now) {
   ctx.font = "12px monospace";
   ctx.fillText(`Mic ${a.level.toFixed(0)} dB | Pew ${a.threshold.toFixed(0)} | Bom ${a.bombThreshold.toFixed(0)}`, x, y - 6);
   const modeLabel = CONFIG.voiceModes[currentVoiceMode]?.label ?? "Cowo";
-  const pitchTxt = a.pitchHz > 0 ? `${a.pitchHz.toFixed(0)} Hz` : "--";
-  ctx.fillStyle = "#b8c0e0";
-  ctx.fillText(`Mode ${modeLabel} | Nada ${pitchTxt}`, x, y + h + 16);
+  const bassPct = Math.round(a.bassRatio * 100);
+  const minBassPct = Math.round(a.minBassRatio * 100);
+  ctx.fillStyle = a.bassRatio >= a.minBassRatio ? CONFIG.bomb.color : "#b8c0e0";
+  ctx.fillText(`Mode ${modeLabel} | Bass ${bassPct}% (bom >= ${minBassPct}%)`, x, y + h + 16);
 }
 
 function drawBombCooldown(a, now) {
-  const w = 260;
+  const w = 270;
   const h = 16;
   const x = (canvas.width - w) / 2;
   const y = canvas.height - 34;
@@ -160,7 +161,7 @@ function drawBombCooldown(a, now) {
   }
 
   const text = ready
-    ? `BOM SIAP: teriak keras (>= ${a.bombThreshold.toFixed(0)} dB)`
+    ? `BOM SIAP: "BOOM!" keras (>= ${a.bombThreshold.toFixed(0)} dB)`
     : `BOM ${(a.bombCooldownLeftMs / 1000).toFixed(1)} dtk`;
   ctx.textAlign = "center";
   ctx.font = "bold 13px monospace";
@@ -251,6 +252,7 @@ async function start() {
       ...CONFIG.voiceModes[currentVoiceMode],
       bombMarginDb: CONFIG.bombTrigger.marginDb,
       bombMinDb: CONFIG.bombTrigger.minDb,
+      minBassRatio: CONFIG.bombTrigger.minBassRatio,
     });
     recorder = GameRecorder.isSupported() ? new GameRecorder(canvas, stream) : null;
     exitBtn.classList.remove("hidden");
