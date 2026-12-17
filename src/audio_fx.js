@@ -132,7 +132,14 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     return bcfg.minHz;
   }
 
-  function update(now) {
+  /**
+   * Analisis satu frame. Panggil dari game loop.
+   * @param {number} now timestamp ms (performance.now / rAF)
+   * @param {boolean} [suppress=false] true saat suara efek game sedang berbunyi (lihat sfx.js):
+   *   pemicu tembak dan bom diabaikan agar suara dari speaker tidak terdengar mikrofon lalu
+   *   memicu tembakan sendiri. Meter level tetap berjalan.
+   */
+  function update(now, suppress = false) {
     if (audioCtx.state === "suspended") {
       audioCtx.resume().catch(() => {});
     }
@@ -145,12 +152,14 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     const level = toDb(Math.sqrt(sum / buffer.length));
 
     const inYellowZone = level >= cfg.minDb;
+    // Semua keputusan pemicu memakai `listening`; `inYellowZone` hanya untuk tampilan meter.
+    const listening = inYellowZone && !suppress;
 
     let pitchHz = 0;
     let isHumanVoice = false;
     let brightnessDb = -40;
 
-    if (inYellowZone) {
+    if (listening) {
       const p = detectPitch(buffer, audioCtx.sampleRate, pcfg);
       if (p.clarity >= pcfg.minClarity && p.hz >= pcfg.minHz && p.hz <= pcfg.maxHz) {
         pitchHz = p.hz;
@@ -168,7 +177,7 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     } else {
       highCount = Math.max(0, highCount - 1);
       // Siap lagi setelah nada turun cukup jauh di bawah batas, atau suara berhenti
-      if (!inYellowZone || (isHumanVoice && pitchHz < bcfg.minHz - bcfg.releaseHz)) {
+      if (!listening || (isHumanVoice && pitchHz < bcfg.minHz - bcfg.releaseHz)) {
         bombArmed = true;
       }
     }
@@ -184,11 +193,11 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
 
     // 2. Deteksi lafal "PIW" (Zona Kuning: suara manusia biasa + ciri forman vokal "i")
     const isPiwPhoneme =
-      inYellowZone &&
+      listening &&
       isHumanVoice &&
       brightnessDb >= cfg.minPiwBrightnessDb;
 
-    if (!inYellowZone) {
+    if (!listening) {
       armed = true;
       shotPeak = level;
     } else if (!armed) {
@@ -215,6 +224,7 @@ export function startAudioTriggers(stream, handlers = {}, audioCtx = createAudio
     if (bombFired) detectedSyllable = "BOOM!";
     else if (isHighPitch) detectedSyllable = "nada tinggi";
     else if (isPiwPhoneme) detectedSyllable = "piw";
+    else if (suppress && inYellowZone) detectedSyllable = "efek game";
     else if (inYellowZone) detectedSyllable = "suara lain";
 
     const bombCooldownLeftMs = Math.max(0, bcfg.cooldownMs - (now - lastBomb));
