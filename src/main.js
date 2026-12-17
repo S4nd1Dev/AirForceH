@@ -52,19 +52,21 @@ let currentVoiceMode = CONFIG.defaultVoiceMode;
 function syncModeButtonText() {
   const preset = CONFIG.voiceModes[currentVoiceMode] ?? CONFIG.voiceModes.male;
   if (modeBtn) {
-    modeBtn.textContent = `🎙️ ${preset.label} (Boom ${CONFIG.bombTrigger.minDb} dB)`;
+    modeBtn.textContent = `🎙️ ${preset.label} (Boom ≥ ${CONFIG.bombTrigger.minHz} Hz)`;
   }
 }
 
 function setVoiceMode(modeKey) {
   const preset = CONFIG.voiceModes[modeKey] ?? CONFIG.voiceModes.male;
   currentVoiceMode = modeKey in CONFIG.voiceModes ? modeKey : "male";
-  CONFIG.shoot.minDb = preset.pewMinDb;
-  CONFIG.bombTrigger.minDb = preset.boomMinDb;
-  CONFIG.bombTrigger.minBassRatio = preset.boomBassRatio;
-  CONFIG.pitch.minHz = preset.minPitchHz;
-  CONFIG.pitch.maxHz = preset.maxPitchHz;
-  audio?.setVoicePreset(preset);
+  if (audio) {
+    audio.setVoicePreset(preset); // menulis ke CONFIG sekaligus mereset status detektor
+  } else {
+    CONFIG.shoot.minDb = preset.pewMinDb;
+    CONFIG.bombTrigger.minHz = preset.boomMinHz;
+    CONFIG.pitch.minHz = preset.minPitchHz;
+    CONFIG.pitch.maxHz = preset.maxPitchHz;
+  }
 
   voiceModeBtns.forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.voiceMode === currentVoiceMode);
@@ -72,10 +74,14 @@ function setVoiceMode(modeKey) {
   syncModeButtonText();
 }
 
-function changeBombDb(deltaDb) {
-  const minAllowed = CONFIG.shoot.minDb + 6;
-  CONFIG.bombTrigger.minDb = Math.min(-4, Math.max(minAllowed, CONFIG.bombTrigger.minDb + deltaDb));
-  audio?.adjustBombDb(deltaDb);
+function changeBombHz(deltaHz) {
+  if (audio) {
+    audio.adjustBombHz(deltaHz); // satu-satunya tempat nilai digeser, supaya tidak dobel
+  } else {
+    const minAllowed = CONFIG.pitch.minHz + 60;
+    const maxAllowed = CONFIG.pitch.maxHz - 20;
+    CONFIG.bombTrigger.minHz = Math.min(maxAllowed, Math.max(minAllowed, CONFIG.bombTrigger.minHz + deltaHz));
+  }
   syncModeButtonText();
 }
 
@@ -88,8 +94,8 @@ modeBtn?.addEventListener("click", () => {
   setVoiceMode(nextMode);
 });
 
-bombDownBtn?.addEventListener("click", () => changeBombDb(-2));
-bombUpBtn?.addEventListener("click", () => changeBombDb(2));
+bombDownBtn?.addEventListener("click", () => changeBombHz(-CONFIG.bombTrigger.adjustStepHz));
+bombUpBtn?.addEventListener("click", () => changeBombHz(CONFIG.bombTrigger.adjustStepHz));
 
 setVoiceMode(currentVoiceMode);
 
@@ -105,45 +111,52 @@ function drawPreview() {
 }
 
 /**
-- Meter volume mikrofon 3 warna:
-- - Biru (#4fd1ff): tidak bersuara (di bawah garis kuning)
-- - Kuning (#ffe066): bersuara manusia biasa (melewati garis kuning -> zona "piw")
-- - Merah (#ff3b3b): suara keras melewati garis merah / Boom meledak
+- Dua meter suara:
+- - Bar volume: Biru (#4fd1ff) diam, Kuning (#ffe066) melewati garis kuning -> zona "piw"
+- - Bar pitch: Kuning saat nada biasa, Merah (#ff3b3b) saat melewati garis merah pitch -> Bom
  */
 function drawMicMeter(a, now) {
   const x = 12;
-  const y = canvas.height - 52;
   const w = 240;
-  const h = 10;
-  const toX = (db) => x + ((Math.min(0, Math.max(-80, db)) + 80) / 80) * w;
+  const h = 8;
+  const yVol = canvas.height - 66;
+  const yPitch = yVol + h + 6;
+  const toXDb = (db) => x + ((Math.min(0, Math.max(-80, db)) + 80) / 80) * w;
+  const toXHz = (hz) =>
+    x + (Math.min(1, Math.max(0, (hz - a.pitchMinHz) / (a.pitchMaxHz - a.pitchMinHz)))) * w;
+  const flashing = now < bombFlashUntil;
 
+  // Bar volume
   ctx.fillStyle = "rgba(255,255,255,0.15)";
-  ctx.fillRect(x, y, w, h);
+  ctx.fillRect(x, yVol, w, h);
+  ctx.fillStyle = a.inYellowZone ? "#ffe066" : "#4fd1ff";
+  ctx.fillRect(x, yVol, toXDb(a.level) - x, h);
+  ctx.fillStyle = "#ffe066"; // Garis Kuning (batas suara manusia biasa / "piw")
+  ctx.fillRect(toXDb(a.pewMinDb), yVol - 3, 2, h + 6);
 
-  let barColor = "#4fd1ff"; // Biru: ga bersuara
-  if (now < bombFlashUntil || a.inRedZone) {
-    barColor = "#ff3b3b"; // Merah: suara keras / Boom
-  } else if (a.inYellowZone) {
-    barColor = "#ffe066"; // Kuning: bersuara manusia biasa
+  // Bar pitch (kosong bila tidak ada suara manusia)
+  ctx.fillStyle = "rgba(255,255,255,0.15)";
+  ctx.fillRect(x, yPitch, w, h);
+  const pitchColor = flashing || a.isHighPitch ? "#ff3b3b" : "#ffe066";
+  if (a.pitchHz > 0) {
+    ctx.fillStyle = pitchColor;
+    ctx.fillRect(x, yPitch, toXHz(a.pitchHz) - x, h);
   }
-  ctx.fillStyle = barColor;
-  ctx.fillRect(x, y, toX(a.level) - x, h);
-
-  // Garis batas Kuning (batas suara manusia biasa / "piw")
-  ctx.fillStyle = "#ffe066";
-  ctx.fillRect(toX(a.pewMinDb), y - 3, 2, h + 6);
-
-  // Garis batas Merah (batas suara keras / "boom")
-  ctx.fillStyle = "#ff3b3b";
-  ctx.fillRect(toX(a.boomMinDb), y - 4, 3, h + 8);
+  ctx.fillStyle = "#ff3b3b"; // Garis Merah pitch (batas nada tinggi / Bom)
+  ctx.fillRect(toXHz(a.boomMinHz), yPitch - 4, 3, h + 8);
 
   ctx.fillStyle = "#e8ecff";
   ctx.font = "12px monospace";
-  ctx.fillText(`Mic ${a.level.toFixed(0)} dB | Piw ${a.pewMinDb} | Boom ${a.boomMinDb} dB`, x, y - 6);
+  const pitchText = a.pitchHz > 0 ? `${a.pitchHz.toFixed(0)} Hz` : "-- Hz";
+  ctx.fillText(
+    `Mic ${a.level.toFixed(0)} dB | Nada ${pitchText} | Boom ≥ ${a.boomMinHz} Hz`,
+    x,
+    yVol - 6,
+  );
 
   const modeLabel = CONFIG.voiceModes[currentVoiceMode]?.label ?? "Cowo";
-  ctx.fillStyle = barColor;
-  ctx.fillText(`Mode ${modeLabel} | Lafal: ${a.detectedSyllable}`, x, y + h + 16);
+  ctx.fillStyle = flashing || a.isHighPitch ? "#ff3b3b" : a.inYellowZone ? "#ffe066" : "#4fd1ff";
+  ctx.fillText(`Mode ${modeLabel} | Lafal: ${a.detectedSyllable}`, x, yPitch + h + 16);
 }
 
 function drawBombCooldown(a, now) {
@@ -173,7 +186,7 @@ function drawBombCooldown(a, now) {
   const text = justBombed
     ? "💥 BOOM!! MELEDAK!"
     : ready
-      ? `BOM SIAP: bilang "BOOM!" keras (>= ${a.boomMinDb} dB)`
+      ? `BOM SIAP: tahan nada tinggi (>= ${a.boomMinHz} Hz)`
       : `BOM ${(a.bombCooldownLeftMs / 1000).toFixed(1)} dtk`;
   ctx.textAlign = "center";
   ctx.font = "bold 13px monospace";

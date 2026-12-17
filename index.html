@@ -45,14 +45,14 @@
         </div>
         <div id="overlay">
           <h1>NoseDive Ace</h1>
-          <p>Gerakkan hidung untuk terbang. Ucapkan <b>"piw!"</b> dengan suara biasa (zona kuning) untuk menembak dan bilang <b>"BOOM!"</b> lebih keras (zona merah) untuk bom.</p>
+          <p>Gerakkan hidung untuk terbang. Ucapkan <b>"piw!"</b> dengan suara biasa (zona kuning) untuk menembak, dan tahan <b>nada tinggi</b> (mis. "iiiii!" melengking, melewati garis merah pitch) untuk bom.</p>
 
           <div class="voice-mode-group" role="group" aria-label="Pilih mode suara">
             <button type="button" class="voice-mode-btn active" data-voice-mode="male">
-              🎙️ Mode Cowo (Boom -25 dB)
+              🎙️ Mode Cowo (Boom ≥ 220 Hz)
             </button>
             <button type="button" class="voice-mode-btn" data-voice-mode="female">
-              🎙️ Mode Cewe (Boom -22 dB)
+              🎙️ Mode Cewe (Boom ≥ 380 Hz)
             </button>
           </div>
 
@@ -62,9 +62,9 @@
           <p class="hint hint-touch">Sandarkan ponsel di tempat yang stabil, wajah sekitar 30-40 cm dari layar.</p>
         </div>
         <div id="controls">
-          <button id="bomb-down-btn" class="ctl" type="button" title="Turunkan batas merah Boom (-2 dB)">-</button>
-          <button id="mode-btn" class="ctl" type="button" title="Ganti mode suara Cowo/Cewe">🎙️ Cowo (Boom -25 dB)</button>
-          <button id="bomb-up-btn" class="ctl" type="button" title="Naikkan batas merah Boom (+2 dB)">+</button>
+          <button id="bomb-down-btn" class="ctl" type="button" title="Turunkan batas nada Boom (-10 Hz)">-</button>
+          <button id="mode-btn" class="ctl" type="button" title="Ganti mode suara Cowo/Cewe">🎙️ Cowo (Boom ≥ 220 Hz)</button>
+          <button id="bomb-up-btn" class="ctl" type="button" title="Naikkan batas nada Boom (+10 Hz)">+</button>
           <button id="fs-btn" class="ctl" type="button" title="Layar penuh (F)">⛶ Layar penuh</button>
           <button id="rec-btn" class="ctl hidden" type="button">● Rekam</button>
           <button id="exit-btn" class="ctl hidden" type="button">Keluar</button>
