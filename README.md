@@ -106,18 +106,31 @@ Urutan pemrosesan dalam satu frame `requestAnimationFrame` (`main.js`):
 
 ## Performa (FPS dan Latensi)
 
-FPS tampil di kiri atas layar. Angka "Deteksi" di sebelahnya adalah lama inferensi landmark per frame.
+FPS tampil di kiri atas layar. Angka "Deteksi" di sebelahnya adalah lama inferensi landmark wajah per frame.
 
-| Skenario | Perangkat | FPS rata-rata | Inferensi (ms) | Gerakan → pesawat (ms) | "piw" → peluru (ms) | Nada → bom (ms) |
-|---|---|---|---|---|---|---|
-| Laptop | _belum diukur_ | | | | | |
-| Laptop sambil merekam | _belum diukur_ | | | | | |
-| Ponsel (landscape) | _belum diukur_ | | | | | |
+**Perangkat uji:** laptop AMD Ryzen 5 7537HS, RAM 16 GB, GPU AMD Radeon RX 6550M, Google Chrome 158.0.8127.108 (64-bit).
 
-Cara ukur:
-- **FPS dan inferensi:** angka di HUD diambil tiap 0.5 detik selama 60 detik lewat skrip di Console DevTools.
-- **Gerakan → pesawat:** layar dan wajah direkam dengan kamera slow-motion 240 fps; jumlah frame dari awal gerakan kepala sampai pesawat bergerak dibagi 240.
-- **Suara → efek:** dari rekaman aplikasi, selisih waktu awal ucapan "piw" dengan awal bunyi efek tembakan dibaca di Audacity.
+| Besaran | n | Rata-rata | Min | p5 | Median | p95 | Maks |
+|---|---|---|---|---|---|---|---|
+| FPS | 113 | **41.5** | 38 | 40 | 41 | 44 | 46 |
+| Latensi inferensi (ms) | 113 | **21.8** | 19 | 19.6 | 21.5 | 25 | 29.1 |
+
+- **Cara ukur:** angka FPS dan "Deteksi" di HUD diambil tiap 0.5 detik selama ±60 detik bermain lewat skrip di Console DevTools. Sampel "Deteksi" di bawah 0.5 ms dibuang karena pada frame itu kamera belum memberi gambar baru.
+- **Hasil:** target ≥ 15 FPS selalu tercapai (FPS terendah 38). Inferensi (±22 ms dari ±24 ms per frame) menjadi faktor utama yang membatasi FPS.
+- **Perkiraan latensi gerakan → pesawat:** ±96 ms (jeda frame kamera ±17 ms + inferensi ±22 ms + smoothing EMA ±33 ms + render ±24 ms). Angka ini perkiraan teoretis, bukan hasil ukur langsung.
+
+### Uji Ketahanan
+
+| Kondisi | Hasil |
+|---|---|
+| Cahaya redup | Wajah tetap terdeteksi selama ruangan tidak gelap ekstrem |
+| Backlight | Wajah tetap terdeteksi selama cahaya di belakang tidak terlalu terang sampai menutupi wajah |
+| Jarak 30–40 cm | Aman, wajah terdeteksi dengan baik |
+| Jarak ±1 m | Relatif aman, tetapi posisi pesawat kadang melompat karena ada frame yang wajahnya tidak terdeteksi |
+| Dua orang di depan kamera | Hanya landmark satu wajah yang diikuti |
+| Ruang bising / musik | Cukup aman untuk tembakan biasa, tetapi bergantung pada jenis suara di sekitar |
+| "piw" 20 kali | 21 tembakan: semua "piw" terdeteksi, dengan 1 tembakan tambahan |
+| Suara efek game | Tidak memicu tembakan sendiri, tetapi audio lain yang diputar laptop (musik, video) dapat memicu tembakan |
 
 ## Logbook Mingguan
 
@@ -132,7 +145,7 @@ Logbook awal ada di [docs/logbook.md](docs/logbook.md). Ringkasan per minggu dar
 | 3 | 10 Des 2026 | Abi Sholihan | Tombol Keluar untuk mematikan kamera dan mikrofon |
 | 4 | 15–16 Des 2026 | Muhammad Ghama Al Fajri | Rekaman video bersuara, tampilan 16:9 dan layar penuh, indikator cooldown bom, sprite vektor, tiga jenis musuh baru, kombo, tampilan ponsel, AudioContext untuk iOS |
 | 4 | 16 Des 2026 | Riyan Sandi Prayoga | Mode suara Cowo/Cewe, deteksi lafal "piw", penyempurnaan deteksi pitch, sentralisasi `config.js`, tombol sensitivitas bom |
-| 4 | 17 Des 2026 | Abi Sholihan | Syarat aktivasi bom diubah menjadi nada tinggi, README |
+| 4 | 17 Des 2026 | Abi Sholihan | Syarat aktivasi bom diubah menjadi nada tinggi, README, hasil pengujian FPS, latensi, dan ketahanan |
 | 4 | 17 Des 2026 | Muhammad Ghama Al Fajri | Modul suara efek sintesis, peredam pemicu saat efek berbunyi, suara efek masuk ke rekaman |
 
 ## Keterbatasan
@@ -140,8 +153,9 @@ Logbook awal ada di [docs/logbook.md](docs/logbook.md). Ringkasan per minggu dar
 - Deteksi "piw" memakai fitur akustik, bukan pengenalan ucapan, sehingga vokal /i/ lain (misalnya "hii") juga bisa menembak.
 - Batas nada bom bergantung pada suara tiap orang. Karena itu ada dua mode suara dan tombol ±10 Hz.
 - Syarat bom dihitung dalam frame (5 frame), jadi bom terasa lebih lambat saat FPS turun.
-- Hanya satu wajah yang dilacak. Jika ada dua orang di depan kamera, pesawat bisa berpindah mengikuti wajah lain.
-- Cahaya redup atau dari belakang membuat wajah lebih sering tidak terdeteksi.
+- Hanya satu wajah yang dilacak saat ada dua orang di depan kamera.
+- Pada jarak ±1 m posisi pesawat kadang melompat karena wajah sesekali tidak terdeteksi. Ruangan yang sangat gelap atau backlight yang terlalu terang membuat wajah tidak terdeteksi.
+- Audio lain yang diputar laptop (musik, video) dapat memicu tembakan, karena pemicu hanya mengenali ciri suara, bukan sumbernya.
 - Saat memakai speaker, pemicu suara dijeda sesaat setiap kali efek berbunyi. Headset memberi pengalaman terbaik.
 
 ## Bagian yang Dibantu AI
