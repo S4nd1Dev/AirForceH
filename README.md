@@ -160,10 +160,16 @@ Logbook awal ada di [docs/logbook.md](docs/logbook.md). Ringkasan per minggu dar
 
 ## Bagian yang Dibantu AI
 
-- README ini dan laporan teknis disusun dengan bantuan Claude (Anthropic) berdasarkan kode di repositori, lalu diperiksa oleh kelompok.
-- Bagian kode yang dibantu AI: _(diisi oleh masing-masing anggota)_
+Dalam pengembangan aplikasi ini, kelompok memanfaatkan kecerdasan buatan (AI) sebagai alat bantu dengan pembagian sebagai berikut:
 
-Ide interaksi (hidung untuk terbang, "piw" untuk menembak, nada tinggi untuk bom) dan rancangan pipeline adalah milik kelompok.
+- **Implementasi kode.** Seluruh kode program dalam repositori ini ditulis dengan bantuan AI. Cakupannya meliputi akses kamera dan mikrofon, deteksi landmark wajah, analisis audio, logika permainan, grafis, suara efek, perekaman video, tampilan antarmuka, dan konfigurasi *deploy*.
+- **Dokumentasi.** README ini dan laporan teknis disusun dengan bantuan Claude (Anthropic) berdasarkan kode dan hasil pengujian kelompok, kemudian diperiksa oleh anggota kelompok.
+
+Bagian yang sepenuhnya merupakan hasil pemikiran mahasiswa adalah sebagai berikut:
+
+- **Ide interaksi.** Konsep permainan pesawat yang dikendalikan dengan gerakan hidung, tembakan yang dipicu ucapan "piw", dan bom yang dipicu nada tinggi.
+- **Rancangan pipeline.** Penentuan apa yang dideteksi, bagaimana landmark dan sinyal audio diubah menjadi pemicu efek, urutan pemrosesan, serta alasan di balik setiap keputusan tersebut.
+- **Pengujian dan evaluasi.** Pelaksanaan pengujian FPS, latensi, dan ketahanan aplikasi.
 
 ## Sumber Aset dan Pustaka
 
