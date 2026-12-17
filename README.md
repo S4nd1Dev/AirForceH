@@ -1,5 +1,7 @@
 **Aplikasi: https://nosedive-ace.vercel.app/**
 
+**Video demo: https://youtu.be/IMJ6spXmw2g**
+
 # NoseDive Ace
 
 Game tembak-tembakan pesawat yang dikendalikan **hidung** dan **suara**, langsung di browser.
