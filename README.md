@@ -134,7 +134,7 @@ FPS tampil di kiri atas layar. Angka "Deteksi" di sebelahnya adalah lama inferen
 
 ## Logbook Mingguan
 
-Logbook awal ada di [docs/logbook.md](docs/logbook.md). Ringkasan per minggu dari riwayat commit:
+Logbook lengkap juga tersedia di [docs/logbook.md](docs/logbook.md). Ringkasan per minggu dari riwayat commit:
 
 | Minggu | Tanggal | Anggota | Yang dikerjakan |
 |---|---|---|---|
@@ -145,7 +145,7 @@ Logbook awal ada di [docs/logbook.md](docs/logbook.md). Ringkasan per minggu dar
 | 3 | 10 Des 2026 | Abi Sholihan | Tombol Keluar untuk mematikan kamera dan mikrofon |
 | 4 | 15–16 Des 2026 | Muhammad Ghama Al Fajri | Rekaman video bersuara, tampilan 16:9 dan layar penuh, indikator cooldown bom, sprite vektor, tiga jenis musuh baru, kombo, tampilan ponsel, AudioContext untuk iOS |
 | 4 | 16 Des 2026 | Riyan Sandi Prayoga | Mode suara Cowo/Cewe, deteksi lafal "piw", penyempurnaan deteksi pitch, sentralisasi `config.js`, tombol sensitivitas bom |
-| 4 | 17 Des 2026 | Abi Sholihan | Syarat aktivasi bom diubah menjadi nada tinggi, README, hasil pengujian FPS, latensi, dan ketahanan |
+| 4 | 17 Des 2026 | Abi Sholihan | Syarat aktivasi bom diubah menjadi nada tinggi, README, laporan teknis, hasil pengujian FPS, latensi, dan ketahanan |
 | 4 | 17 Des 2026 | Muhammad Ghama Al Fajri | Modul suara efek sintesis, peredam pemicu saat efek berbunyi, suara efek masuk ke rekaman |
 
 ## Keterbatasan
