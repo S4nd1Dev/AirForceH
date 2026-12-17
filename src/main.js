@@ -5,6 +5,7 @@ import { initLandmarker, getNosePosition } from "./landmark.js";
 import { createAudioContext, startAudioTriggers } from "./audio_fx.js";
 import { createGame, updateGame, drawGame } from "./game.js";
 import { GameRecorder, downloadBlob } from "./recorder.js";
+import { createSfx, SFX_MODES } from "./sfx.js";
 import {
   canLockOrientation,
   enterFullscreen,
@@ -28,6 +29,7 @@ const exitBtn = document.getElementById("exit-btn");
 const recBtn = document.getElementById("rec-btn");
 const fsBtn = document.getElementById("fs-btn");
 const rotateBtn = document.getElementById("rotate-btn");
+const sfxBtn = document.getElementById("sfx-btn");
 const modeBtn = document.getElementById("mode-btn");
 const bombDownBtn = document.getElementById("bomb-down-btn");
 const bombUpBtn = document.getElementById("bomb-up-btn");
@@ -47,6 +49,9 @@ let bombFlashUntil = 0;
 let stream = null;
 /** @type {GameRecorder | null} */
 let recorder = null;
+/** @type {ReturnType<typeof createSfx> | null} */
+let sfx = null;
+let wasBombReady = true;
 let currentVoiceMode = CONFIG.defaultVoiceMode;
 
 function syncModeButtonText() {
@@ -213,13 +218,19 @@ function loop(now) {
   let shoot = false;
   let bomb = false;
   if (audio) {
-    lastAudio = audio.update(now);
+    // Selama suara efek berbunyi di speaker, pemicu suara diabaikan (lihat sfx.js).
+    lastAudio = audio.update(now, sfx ? now < sfx.guardUntil : false);
     shoot = lastAudio.fired;
     bomb = lastAudio.bombFired;
     if (bomb) bombFlashUntil = now + 450;
+    // Lonceng saat cooldown bom selesai (bukan di awal permainan, ketika bom memang sudah siap).
+    const bombReady = lastAudio.bombCooldownLeftMs <= 0;
+    if (bombReady && !wasBombReady && running) sfx?.play("bombReady");
+    wasBombReady = bombReady;
   }
 
   if (running && !portraitBlock.matches) updateGame(game, dt, { nose, shoot, bomb });
+  playGameEvents();
   drawGame(ctx, game);
   if (running) drawPreview();
   if (lastAudio) {
@@ -229,6 +240,15 @@ function loop(now) {
   fpsEl.textContent = `FPS: ${fpsMeter.tick().toFixed(0)}`;
   if (recorder?.recording) recBtn.textContent = `■ Berhenti ${formatTime(recorder.elapsedSec)}`;
   requestAnimationFrame(loop);
+}
+
+/**
+ * Memutar suara efek untuk semua kejadian game sejak frame sebelumnya, lalu mengosongkan antrean.
+ * Antrean selalu dikosongkan walau suara belum aktif, supaya tidak menumpuk.
+ */
+function playGameEvents() {
+  for (const ev of game.events) sfx?.play(ev.type, ev);
+  game.events.length = 0;
 }
 
 function formatTime(sec) {
@@ -256,6 +276,8 @@ async function toggleRecording() {
 }
 
 function releaseMedia() {
+  sfx?.stop(); // harus sebelum AudioContext ditutup oleh audio.stop()
+  sfx = null;
   audio?.stop();
   audio = null;
   lastAudio = null;
@@ -274,7 +296,11 @@ async function start() {
     stream = await openMedia(video);
     audio = startAudioTriggers(stream, {}, audioCtx);
     audio.setVoicePreset(CONFIG.voiceModes[currentVoiceMode]);
-    recorder = GameRecorder.isSupported() ? new GameRecorder(canvas, stream) : null;
+    sfx = createSfx(audioCtx, stream);
+    sfx.setMode(sfxMode);
+    wasBombReady = true;
+    // Rekaman memakai stream campuran (mikrofon + suara efek), bukan stream mikrofon mentah.
+    recorder = GameRecorder.isSupported() ? new GameRecorder(canvas, sfx.recordStream) : null;
     exitBtn.classList.remove("hidden");
     statusEl.textContent = "Memuat model deteksi wajah...";
     await initLandmarker();
@@ -283,6 +309,7 @@ async function start() {
     running = true;
     overlay.classList.add("hidden");
     recBtn.classList.toggle("hidden", !recorder);
+    sfx.play("start");
   } catch (err) {
     if (!audio) audioCtx.close().catch(() => {});
     releaseMedia();
@@ -329,6 +356,50 @@ if (canLockOrientation()) {
 } else {
   rotateBtn.classList.add("hidden");
 }
+
+const SFX_MODE_LABEL = {
+  speaker: "🔊 Efek: Speaker",
+  headset: "🎧 Efek: Headset",
+  senyap: "🔇 Efek: Senyap",
+};
+const SFX_MODE_HINT = {
+  speaker: "Suara efek lewat speaker. Pemicu suara dijeda sesaat saat efek berbunyi agar tidak memicu sendiri.",
+  headset: "Pakai headset: suara efek tidak terdengar mikrofon, jadi pemicu suara tidak dijeda.",
+  senyap: "Speaker dimatikan. Rekaman video tetap berisi suara efek.",
+};
+
+/**
+ * Membaca mode suara efek yang tersimpan; bawaan "speaker".
+ * @returns {string}
+ */
+function loadSfxMode() {
+  try {
+    const saved = localStorage.getItem("nosedive-sfx-mode");
+    return SFX_MODES.includes(saved) ? saved : "speaker";
+  } catch {
+    return "speaker"; // penyimpanan diblokir (mis. mode privat)
+  }
+}
+
+let sfxMode = loadSfxMode();
+
+/** Menyesuaikan teks tombol suara efek dengan mode sekarang. */
+function syncSfxButton() {
+  sfxBtn.textContent = SFX_MODE_LABEL[sfxMode];
+  sfxBtn.title = SFX_MODE_HINT[sfxMode];
+}
+
+sfxBtn.addEventListener("click", () => {
+  sfxMode = SFX_MODES[(SFX_MODES.indexOf(sfxMode) + 1) % SFX_MODES.length];
+  sfx?.setMode(sfxMode);
+  try {
+    localStorage.setItem("nosedive-sfx-mode", sfxMode);
+  } catch {
+    // Abaikan: pilihan hanya tidak diingat setelah halaman dimuat ulang.
+  }
+  syncSfxButton();
+});
+syncSfxButton();
 
 canvas.width = CONFIG.canvas.width;
 canvas.height = CONFIG.canvas.height;
