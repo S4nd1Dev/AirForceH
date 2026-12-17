@@ -69,6 +69,7 @@ export function createGame(highScore = 0) {
     enemies: [],
     blasts: [], // efek ledakan kecil saat musuh/pesawat hancur
     popups: [], // teks melayang: +poin atau LOLOS
+    events: [], // antrean kejadian untuk suara efek; dikosongkan oleh main.js tiap frame
   };
 }
 
@@ -78,6 +79,7 @@ export function createGame(highScore = 0) {
  */
 export function fireBullet(game) {
   game.bullets.push({ x: game.player.x, y: game.player.y - 0.04 });
+  game.events.push({ type: "shoot" });
 }
 
 /**
@@ -87,6 +89,7 @@ export function fireBullet(game) {
  */
 export function fireBomb(game) {
   game.bombs.push({ x: game.player.x, y: game.player.y, age: 0 });
+  game.events.push({ type: "bomb" });
 }
 
 /**
@@ -153,8 +156,12 @@ function destroyEnemy(game, e, scored = true) {
   if (e.dead) return;
   e.dead = true;
   if (scored) {
+    const multBefore = comboMultiplier(game.combo);
     game.combo += 1;
-    const points = e.def.points * comboMultiplier(game.combo);
+    const multNow = comboMultiplier(game.combo);
+    game.events.push({ type: "kill", big: e.def.hp >= 2 });
+    if (multNow > multBefore) game.events.push({ type: "combo", mult: multNow });
+    const points = e.def.points * multNow;
     game.score += points;
     game.highScore = Math.max(game.highScore, game.score);
     addPopup(game, e.x, e.y, `+${points}`, "#ffe066");
@@ -171,6 +178,7 @@ function penalizeEscape(game, e) {
   const loss = Math.min(game.score, Math.ceil(e.def.points * CONFIG.scoring.escapePenaltyRatio));
   game.score -= loss;
   game.combo = 0;
+  game.events.push({ type: "escape" });
   const px = Math.min(0.9, Math.max(0.1, e.x));
   const py = Math.min(0.92, Math.max(0.1, e.y));
   addPopup(game, px, py, loss > 0 ? `LOLOS -${loss}` : "LOLOS", "#ff6b6b");
@@ -185,6 +193,7 @@ function damageEnemy(game, e) {
   e.hp -= 1;
   e.flash = 0.08;
   if (e.hp <= 0) destroyEnemy(game, e);
+  else game.events.push({ type: "hit" });
 }
 
 /**
@@ -193,10 +202,23 @@ function damageEnemy(game, e) {
  * @param {number} dt
  */
 function updateEnemies(game, dt) {
-  const shoot = (x, y, vx, vy) => game.enemyBullets.push({ x, y, vx, vy, dead: false });
+  const shoot = (x, y, vx, vy) => {
+    game.enemyBullets.push({ x, y, vx, vy, dead: false });
+    game.events.push({ type: "enemyShoot" });
+  };
   for (const e of game.enemies) {
     if (e.dead) continue;
     updateEnemy(e, dt, game.player, shoot);
+    if (e.def.id === "dasher") {
+      // Suara peringatan sekali saat mulai membidik, dan sekali saat mulai menukik.
+      if (e.state === "aim" && !e.warned) {
+        e.warned = true;
+        game.events.push({ type: "dashWarn" });
+      } else if (e.state === "dash" && !e.dashed) {
+        e.dashed = true;
+        game.events.push({ type: "dash" });
+      }
+    }
     if (e.escaped && !e.penalized) {
       e.penalized = true;
       penalizeEscape(game, e);
@@ -273,6 +295,9 @@ function loseLife(game) {
   if (game.lives <= 0) {
     game.phase = "gameover";
     game.overAt = game.time;
+    game.events.push({ type: "gameover" });
+  } else {
+    game.events.push({ type: "playerHit" });
   }
 }
 
