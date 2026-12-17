@@ -2,6 +2,8 @@
 
 **Video demo: https://youtu.be/IMJ6spXmw2g**
 
+**Laporan: [docs/report.pdf](docs/report.pdf)**
+
 # NoseDive Ace
 
 Game tembak-tembakan pesawat yang dikendalikan **hidung** dan **suara**, langsung di browser.
